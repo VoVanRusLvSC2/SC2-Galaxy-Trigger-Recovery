@@ -283,6 +283,10 @@ try {
   const mapPreview = await api('inspect', { adapter: 'sc2', path: packedMap });
   assert.equal(mapPreview.status, 200);
   assert.equal(mapPreview.value.canRecover, true);
+  const defaultOutput = await api('files', { kind: 'output' });
+  assert.equal(defaultOutput.status, 200);
+  assert.equal(await fs.realpath(mapPreview.value.suggestedOutput), defaultOutput.value.directory);
+  assert.notEqual(defaultOutput.value.directory, path.dirname(packedMap));
   assert.deepEqual(
     mapPreview.value.sourceFiles,
     [{ path: 'MapScript.galaxy', text: 'void InitMap() {}\n' }],
@@ -425,13 +429,24 @@ try {
   const fields = {
     input: original,
     installation: temporary,
-    output: temporary,
+    output: proof,
     benchmark: automatic.value.benchmark || 'C:\\benchmark',
   };
-  assert.equal((await api('recover', { adapter: 'sc2', fields, fullGui: false })).status, 400);
-  fields.output = path.join(temporary, 'new-output');
+  const refusedFile = await api('recover', { adapter: 'sc2', fields, fullGui: false });
+  assert.equal(refusedFile.status, 400);
+  assert.match(refusedFile.value.error, /selected path is a file/);
+  const outputParent = path.join(temporary, 'Existing output');
+  await fs.mkdir(outputParent);
+  const explicitOutput = path.join(outputParent, 'new-output');
+  const outputListing = await api('files', { kind: 'output', path: explicitOutput });
+  assert.equal(outputListing.status, 200);
+  assert.equal(outputListing.value.directory, outputParent);
+  fields.output = outputParent;
   const started = await api('recover', { adapter: 'sc2', fields, fullGui: false });
+  assert.equal(started.status, 200);
   assert.equal(started.value.phase, 'running');
+  assert.equal(path.dirname(started.value.output), outputParent);
+  assert.equal(started.value.request.fields.output, outputParent);
   assert.equal((await api('recover', { adapter: 'sc2', fields, fullGui: false })).status, 400);
   const finished = await eventually(async () => {
     const { value } = await api('state');
@@ -442,10 +457,21 @@ try {
   assert(finished.error.includes('trigger-recovery:') === false);
   assert(finished.progress.percent >= 0 && finished.progress.percent < 100);
   assert.equal(await fs.readFile(original, 'utf8'), 'deliberately invalid archive');
+  const marker = path.join(outputParent, 'keep.txt');
+  await fs.writeFile(marker, 'existing data');
+  const repeated = await api('recover', { adapter: 'sc2', fields, fullGui: false });
+  assert.equal(repeated.status, 200);
+  assert.equal(path.dirname(repeated.value.output), outputParent);
+  assert.notEqual(repeated.value.output, started.value.output);
+  await eventually(async () => (await api('state')).value.phase === 'failed', 'repeated run');
+  assert.equal(await fs.readFile(marker, 'utf8'), 'existing data');
+  assert.equal(await fs.readFile(proof, 'utf8'), '{}');
   // An immediate cancellation must stop the owned CLI process, leave the bridge
   // responsive and allow explicit shutdown. Never target an Editor/game process.
-  fields.output = path.join(temporary, 'cancel-output');
-  assert.equal((await api('recover', { adapter: 'sc2', fields, fullGui: false })).status, 200);
+  fields.output = explicitOutput;
+  const cancelling = await api('recover', { adapter: 'sc2', fields, fullGui: false });
+  assert.equal(cancelling.status, 200);
+  assert.equal(cancelling.value.output, explicitOutput);
   assert.equal((await api('cancel', {})).status, 200);
   await eventually(async () => {
     const { value } = await api('state');

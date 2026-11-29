@@ -112,7 +112,16 @@ export async function prepareMap({
     );
   }
   // Exclusive creation prevents mixing a previous map's observations with this run.
-  await fs.mkdir(output);
+  try {
+    await fs.mkdir(output);
+  } catch (error) {
+    if (error.code === 'EACCES' || error.code === 'EPERM' || error.code === 'EROFS')
+      throw Error(
+        `Cannot create the recovery folder at ${output}. Choose a writable output folder, such as Downloads or Desktop.`,
+        { cause: error },
+      );
+    throw error;
+  }
   let sourceRepair;
   if (repairGalaxyCopy) {
     assert(documentKind === 'map' && !sourceDirectory, 'Galaxy repair requires a packed .SC2Map');

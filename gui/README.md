@@ -23,6 +23,8 @@ server; closing the browser tab alone does not stop an active recovery.
    markup appear immediately. Opening a map never starts recovery.
 2. **GENERATE TRIGGERS** runs automatic recovery with a separately named output.
    SC2 and the unchanged strict benchmark are discovered automatically.
+   Use **Settings → Advanced settings → Output folder** to choose where recovery runs are saved.
+   The default is Downloads or your home folder.
    If **REPAIR GALAXY IN COPY** appears, it applies a recognized syntax repair
    to a separate copy and starts recovery from that copy. The original is kept.
 3. **INSERT TRIGGERS INTO MAP** downloads a separate map containing the embedded

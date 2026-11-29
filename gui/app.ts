@@ -190,15 +190,9 @@ function configure() {
       button.onclick = async () => {
         button.disabled = true;
         try {
-          // Output is deliberately a new, nonexistent child. Start in its parent.
-          const initial =
-            field.picker === 'output' ? input.value.replace(/[^\\/]+$/, '') : input.value;
-          const selected = await choosePath(field.picker!, initial);
+          const selected = await choosePath(field.picker!, input.value);
           if (selected) {
-            input.value =
-              field.picker === 'output'
-                ? selected.replace(/[\\/]$/, '') + '/Recovered-' + Date.now()
-                : selected;
+            input.value = selected;
             if (field.key === 'input') await inspectMap(selected);
           }
         } catch (error) {

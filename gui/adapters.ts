@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { defaultFileFolder } from './files.js';
 import {
   triggerPreviewLimit,
   type AttributePreview,
@@ -152,10 +153,7 @@ const sc2: BackendAdapter = {
           : {}),
         markup: await text('Triggers'),
         hasAttributes: !!reader.find('Attributes'),
-        suggestedOutput: path.join(
-          path.dirname(input),
-          path.basename(input, path.extname(input)) + '-Recovered-' + Date.now(),
-        ),
+        suggestedOutput: await defaultFileFolder(),
       };
     } finally {
       reader.dispose();
@@ -177,10 +175,10 @@ const sc2: BackendAdapter = {
       },
       {
         key: 'output',
-        label: 'New output folder',
+        label: 'Output folder',
         required: true,
         picker: 'output',
-        help: 'Browse selects a parent and proposes a new child folder. The original map is never overwritten.',
+        help: 'Choose an existing folder for separate recovery runs, or enter a new folder name inside an existing folder.',
       },
       {
         key: 'benchmark',

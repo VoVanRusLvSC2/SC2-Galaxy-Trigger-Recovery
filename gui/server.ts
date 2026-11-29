@@ -283,6 +283,33 @@ function recoveryWorker(installation: string) {
   return processWorker;
 }
 
+async function recoveryOutput(destination: string, input: string) {
+  const requested = path.resolve(destination.trim());
+  let directory;
+  try {
+    directory = await fs.realpath(requested);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const parent = path.dirname(requested);
+    let actualParent;
+    try {
+      actualParent = await fs.realpath(parent);
+    } catch (parentError) {
+      if ((parentError as NodeJS.ErrnoException).code !== 'ENOENT') throw parentError;
+      throw Error(`The parent folder does not exist: ${parent}. Choose an existing output folder.`);
+    }
+    if (!(await fs.stat(actualParent)).isDirectory())
+      throw Error('Choose an output folder. The parent path is a file.');
+    return path.join(actualParent, path.basename(requested));
+  }
+  if (!(await fs.stat(directory)).isDirectory())
+    throw Error('Choose an output folder. The selected path is a file.');
+  const name = Array.from(path.basename(input, path.extname(input)))
+    .slice(0, 48)
+    .join('');
+  return path.join(directory, `${name}-Recovered-${Date.now()}-${randomBytes(4).toString('hex')}`);
+}
+
 async function startJob(request: RecoveryRequest) {
   if (inspecting) throw Error('Wait for the archive preview to finish.');
   if (starting || worker || state.phase === 'running')
@@ -300,14 +327,8 @@ async function startJob(request: RecoveryRequest) {
   const adapter = selectAdapter(request);
   starting = true;
   try {
-    const output = path.resolve(request.fields.output!);
-    try {
-      await fs.lstat(output);
-      throw Error('Choose a NEW output folder; existing data will not be overwritten.');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    const args = adapter.command(request, root);
+    const output = await recoveryOutput(request.fields.output!, request.fields.input!);
+    const args = adapter.command({ ...request, fields: { ...request.fields, output } }, root);
     artifacts = new Map();
     markupTree = undefined;
     progressTail = '';

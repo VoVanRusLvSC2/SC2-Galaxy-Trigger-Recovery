@@ -4,6 +4,17 @@ import path from 'node:path';
 import os from 'node:os';
 import type { FileListing, PickerKind, FilePlace } from './contracts.js';
 
+export async function defaultFileFolder(): Promise<string> {
+  const home = os.homedir();
+  const downloads = path.join(home, 'Downloads');
+  try {
+    if ((await fs.stat(downloads)).isDirectory()) return downloads;
+  } catch {
+    // Windows profiles can redirect or omit Downloads.
+  }
+  return home;
+}
+
 export async function listFiles(kind: PickerKind, requested?: string): Promise<FileListing> {
   if (!['map', 'json', 'folder', 'output', 'audio', 'library'].includes(kind))
     throw Error('Unsupported picker.');
@@ -12,16 +23,15 @@ export async function listFiles(kind: PickerKind, requested?: string): Promise<F
     (typeof requested !== 'string' || requested.length > 32767 || /[\x00-\x1f]/.test(requested))
   )
     throw Error('Enter a valid file or folder path.');
-  let directory = requested?.trim() || path.join(os.homedir(), 'Downloads');
-  if (!requested?.trim()) {
-    try {
-      await fs.access(directory);
-    } catch {
-      directory = os.homedir();
-    }
+  let directory = requested?.trim() || (await defaultFileFolder());
+  let actual;
+  try {
+    actual = await fs.realpath(directory);
+  } catch (error) {
+    if (kind !== 'output' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    actual = await fs.realpath(path.dirname(path.resolve(directory)));
   }
   // Pasting a file path navigates to its parent and selects that file.
-  const actual = await fs.realpath(directory);
   const stat = await fs.stat(actual);
   const packageMode = kind === 'map' || kind === 'library';
   const componentPackage = (name: string) => packageMode && /\.sc2(map|mod)$/i.test(name);

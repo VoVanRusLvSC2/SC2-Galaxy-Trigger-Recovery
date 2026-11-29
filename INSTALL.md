@@ -28,8 +28,10 @@ you want to open. The local interface opens in your default browser. Use the
 Choose a `.SC2Map` or `.SC2Mod` archive or component folder, then select
 **GENERATE TRIGGERS**. For a package containing Galaxy with missing GUI, enable
 **Settings → Recover Galaxy as editable GUI elements** before generating. The app
-detects its recovery metadata and strict benchmark and suggests a new output
-folder beside the package. **Libraries** accepts local custom dependencies.
+detects its recovery metadata and strict benchmark. **Settings → Advanced settings → Output folder**
+defaults to Downloads or your home folder. Choose an existing writable folder to get a separate
+subfolder for each run, or enter a new folder path inside an existing folder.
+**Libraries** accepts local custom dependencies.
 Original maps are read-only. Recovery runs once in the background and writes
 progress, a candidate map and evidence under the chosen output directory.
 Installed-SC2 prepares standard libraries when the browser interface starts.
