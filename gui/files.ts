@@ -16,7 +16,7 @@ export async function defaultFileFolder(): Promise<string> {
 }
 
 export async function listFiles(kind: PickerKind, requested?: string): Promise<FileListing> {
-  if (!['map', 'json', 'folder', 'output', 'audio', 'library'].includes(kind))
+  if (!['map', 'json', 'folder', 'output', 'library'].includes(kind))
     throw Error('Unsupported picker.');
   if (
     requested !== undefined &&
@@ -44,7 +44,6 @@ export async function listFiles(kind: PickerKind, requested?: string): Promise<F
     json: ['.json'],
     folder: [],
     output: [],
-    audio: ['.wav', '.mp3', '.ogg', '.m4a'],
     library: ['.sc2mod', '.sc2map'],
   };
   const accepted = (name: string) => extensions[kind].includes(path.extname(name).toLowerCase());

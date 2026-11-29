@@ -9,11 +9,6 @@ export function createSettingsView(
   const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   let preferences: Preferences;
   let timer: ReturnType<typeof setTimeout>;
-  const audio = new Audio();
-  audio.loop = true;
-  let audioPath = '',
-    audioUrl = '',
-    audioRevision = 0;
   let saving = Promise.resolve();
   function values(): Preferences {
     return {
@@ -22,51 +17,16 @@ export function createSettingsView(
       firstAttributeDefaults: el<HTMLInputElement>('firstAttributeDefaults').checked,
       fullGui: el<HTMLInputElement>('fullGui').checked,
       allFunctionsGui: el<HTMLInputElement>('allFunctionsGui').checked,
-      musicEnabled: el<HTMLInputElement>('musicEnabled').checked,
-      musicVolume: Number(el<HTMLInputElement>('musicVolume').value),
       backgroundOpacity: Number(el<HTMLInputElement>('backgroundOpacity').value),
-      musicPath: el<HTMLInputElement>('musicPath').value,
     };
-  }
-  async function playback() {
-    audio.volume = preferences.musicVolume;
-    if (!preferences.musicEnabled || !preferences.musicPath) {
-      audio.pause();
-      return;
-    }
-    const revision = ++audioRevision;
-    try {
-      if (audioPath !== preferences.musicPath) {
-        const token = document.querySelector<HTMLMetaElement>(
-          'meta[name="session-token"]',
-        )!.content;
-        const result = await fetch('/api/music', {
-          method: 'POST',
-          headers: { 'X-Recovery-Token': token, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: preferences.musicPath }),
-        });
-        if (!result.ok) throw Error((await result.json()).error);
-        const blob = await result.blob();
-        if (revision !== audioRevision || !preferences.musicEnabled) return;
-        if (audioUrl) URL.revokeObjectURL(audioUrl);
-        audioUrl = URL.createObjectURL(blob);
-        audio.src = audioUrl;
-        audioPath = preferences.musicPath;
-      }
-      if (revision === audioRevision) await audio.play();
-    } catch (error) {
-      el('preferenceStatus').textContent = 'Music: ' + String(error);
-    }
   }
   function appearance() {
     document.documentElement.style.setProperty(
       '--background-opacity',
       String(preferences.backgroundOpacity),
     );
-    for (const key of ['musicVolume', 'backgroundOpacity'] as const)
-      el(key + 'Value').textContent = Math.round(preferences[key] * 100) + '%';
-    el<HTMLInputElement>('musicVolume').disabled = !preferences.musicEnabled;
-    audio.volume = preferences.musicVolume;
+    el('backgroundOpacityValue').textContent =
+      Math.round(preferences.backgroundOpacity * 100) + '%';
   }
   function persist() {
     preferences = values();
@@ -143,8 +103,6 @@ export function createSettingsView(
     'firstAttributeDefaults',
     'fullGui',
     'allFunctionsGui',
-    'musicEnabled',
-    'musicVolume',
     'backgroundOpacity',
   ])
     el(key).addEventListener('input', () => {
@@ -153,16 +111,7 @@ export function createSettingsView(
       if (key === 'allFunctionsGui' && el<HTMLInputElement>(key).checked)
         el<HTMLInputElement>('fullGui').checked = false;
       persist();
-      if (key === 'musicEnabled') void playback();
     });
-  el('chooseMusic').onclick = async () => {
-    const selected = await choosePath('audio', preferences.musicPath);
-    if (selected) {
-      el<HTMLInputElement>('musicPath').value = selected;
-      persist();
-      await playback();
-    }
-  };
   el('addLibrary').onclick = () => void addLibrary(el<HTMLInputElement>('libraryPath').value);
   el<HTMLInputElement>('libraryPath').onkeydown = (event) => {
     if (event.key === 'Enter') {
@@ -178,13 +127,6 @@ export function createSettingsView(
       const selected = await choosePath(kind);
       if (selected) await addLibrary(selected);
     };
-  document.addEventListener(
-    'pointerdown',
-    () => {
-      if (preferences?.musicEnabled && audio.paused) void playback();
-    },
-    { once: true },
-  );
   return {
     async initialize() {
       preferences = await api<Preferences>('preferences');
@@ -193,11 +135,9 @@ export function createSettingsView(
         'firstAttributeDefaults',
         'fullGui',
         'allFunctionsGui',
-        'musicEnabled',
       ] as const)
         el<HTMLInputElement>(key).checked = preferences[key];
-      for (const key of ['musicVolume', 'backgroundOpacity', 'musicPath'] as const)
-        el<HTMLInputElement>(key).value = String(preferences[key]);
+      el<HTMLInputElement>('backgroundOpacity').value = String(preferences.backgroundOpacity);
       appearance();
       libraryList();
     },

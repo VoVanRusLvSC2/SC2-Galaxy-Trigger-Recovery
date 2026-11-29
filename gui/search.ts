@@ -29,7 +29,9 @@ export function createEditorSearch() {
       needle = query.value;
     el('searchTitle').textContent =
       target.id === 'source'
-        ? 'Search Galaxy Source'
+        ? target.dataset.paged === 'true'
+          ? 'Search Galaxy Source (current page)'
+          : 'Search Galaxy Source'
         : target.dataset.paged === 'true'
           ? 'Search Trigger Markup (current page)'
           : 'Search Trigger Markup';

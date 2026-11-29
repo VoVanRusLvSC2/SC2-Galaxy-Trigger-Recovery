@@ -61,6 +61,12 @@ export interface DocumentPreview {
   canRepairGalaxyCopy?: boolean;
   recoveryNotice?: string;
 }
+
+export interface PagedDocumentPreview
+  extends Omit<DocumentPreview, 'source' | 'sourceFiles' | 'markup'> {
+  sourceFiles: string[];
+  hasMarkup: boolean;
+}
 export interface AttributePreview {
   present: boolean;
   definitions: {
@@ -89,7 +95,21 @@ export interface JobSnapshot {
   error?: string;
 }
 
-export type PickerKind = 'map' | 'folder' | 'json' | 'output' | 'audio' | 'library';
+export interface JobResultOverview {
+  status?: string;
+  error?: string;
+  warning?: string;
+  benchmark?: { passed?: boolean };
+  variants?: { status?: string; candidate?: string; benchmark?: { passed?: boolean } }[];
+  embeddedGui?: { recoveredFunctions: number; functions?: number; embeddedInMod?: boolean };
+  dependencyWarnings?: {
+    substitutions?: { reference: string; file: string }[];
+    packages?: string[];
+    includes?: { from: string; include: string; symbols: string[] }[];
+  };
+}
+
+export type PickerKind = 'map' | 'folder' | 'json' | 'output' | 'library';
 export interface FileListing {
   directory: string;
   parent: string;

@@ -49,7 +49,7 @@
         <section class="editor-panel">
           <div class="panel-header">
             <h2>Trigger Markup</h2>
-            <span id="markupPages" hidden>
+            <span id="markupPages" class="preview-pages" hidden>
               <button id="markupPrevious" type="button" aria-label="Previous markup page">
                 Previous
               </button>
@@ -58,7 +58,7 @@
             <span id="markupMetric" class="metric" aria-live="polite">0 lines</span
             ><button id="searchMarkup">SEARCH</button>
           </div>
-          <p id="markupPreviewNote" hidden>
+          <p id="markupPreviewNote" class="preview-note" hidden>
             <strong>Paged preview.</strong> The browser shows one page at a time. Export File saves
             the full XML.
           </p>
@@ -79,9 +79,18 @@
           <div class="panel-header">
             <h2>Galaxy Source</h2>
             <select id="sourceFile" aria-label="Galaxy source file" hidden></select>
+            <span id="sourcePages" class="preview-pages" hidden>
+              <button id="sourcePrevious" type="button" aria-label="Previous source page">
+                Previous
+              </button>
+              <button id="sourceNext" type="button" aria-label="Next source page">Next</button>
+            </span>
             <span id="sourceMetric" class="metric" aria-live="polite">0 lines</span
             ><button id="searchSource">SEARCH</button>
           </div>
+          <p id="sourcePreviewNote" class="preview-note" hidden>
+            <strong>Paged preview.</strong> Search covers the current source page.
+          </p>
           <div class="code-editor">
             <pre id="sourceLines" class="line-gutter" aria-hidden="true">1</pre>
             <textarea
@@ -89,6 +98,7 @@
               readonly
               spellcheck="false"
               aria-label="Galaxy Source"
+              aria-describedby="sourcePreviewNote"
               placeholder="Open a map or mod to view its original Galaxy files. No SC2 Editor is needed for this view."
             ></textarea>
           </div>
@@ -153,49 +163,39 @@
           <section class="recovery-section">
             <h3>RESTORATION</h3>
             <div class="mode-card">
-              <label class="check"><input type="checkbox" checked disabled />Automatic</label>
-              <small>Preserve usable Triggers markup and rebuild missing GUI from Galaxy.</small>
-              <small
-                >When executable GUI functions are absent or malformed, Galaxy automatically becomes
-                the authority.</small
-              >
+              <strong>Automatic recovery</strong>
+              <small>Keep working triggers and rebuild missing or broken ones from Galaxy.</small>
             </div>
             <label class="check"
-              ><input type="checkbox" id="recoverAttributes" checked />Recover attributes when
-              available</label
+              ><input type="checkbox" id="recoverAttributes" checked />Recover lobby
+              attributes</label
             >
             <small
-              >Preserve existing attributes. Recover missing definitions from verified map data or
-              draft them from Galaxy selectors and map strings. Off keeps existing Attributes
-              unchanged.</small
+              >Keep existing lobby options and recover missing ones from the map when
+              possible.</small
             >
             <label class="check"
-              ><input type="checkbox" id="firstAttributeDefaults" />Fill missing game defaults with
-              the first known value</label
+              ><input type="checkbox" id="firstAttributeDefaults" />Fill missing lobby
+              defaults</label
             >
-            <small>Available with installed StarCraft II metadata.</small>
+            <small
+              >Use the first known option where a game default is missing. Requires installed
+              SC2.</small
+            >
             <label class="check"
-              ><input type="checkbox" id="fullGui" />Recover Galaxy as editable GUI elements</label
+              ><input type="checkbox" id="fullGui" />Convert more Galaxy code to GUI</label
             ><small
-              >Convert supported functions, variables and trigger actions into Editor blocks. For
-              mods, View Tree shows the indexed Galaxy declarations and their links.</small
+              >Turn supported functions, variables and actions into editable blocks in SC2
+              Editor.</small
             >
             <label class="check" id="allFunctionsOption" hidden>
-              <input type="checkbox" id="allFunctionsGui" />Galaxy source catalog (Custom Script)
+              <input type="checkbox" id="allFunctionsGui" />List all mod functions as Custom Script
             </label>
             <small id="allFunctionsHelp" hidden
-              >For mods. Create one editable, inactive Custom Script per function and compare the
-              reconstructed Galaxy byte for byte.</small
+              >Create an editable Custom Script entry for each function without running it
+              twice.</small
             >
           </section>
-          <label class="check"><input type="checkbox" id="musicEnabled" />Enable music</label>
-          <div class="setting-slider">
-            <label for="musicVolume">Music volume</label
-            ><input id="musicVolume" type="range" min="0" max="1" step="0.01" value="0.22" /><output
-              id="musicVolumeValue"
-              >22%</output
-            >
-          </div>
           <div class="setting-slider">
             <label for="backgroundOpacity">Background opacity</label
             ><input
@@ -219,16 +219,6 @@
             ><select id="adapter"></select>
             <p id="description"></p>
             <div id="fields"></div>
-            <label for="musicPath">Local music file (optional)</label>
-            <div class="path">
-              <input id="musicPath" readonly /><button type="button" id="chooseMusic">
-                BROWSE
-              </button>
-            </div>
-            <small
-              >No soundtrack is bundled. Choose your own audio file; playback starts after a
-              click.</small
-            >
           </details>
           <p id="preferenceStatus" role="status"></p>
           <button type="button" data-close="settingsDialog" class="settings-close">CLOSE</button>
@@ -242,12 +232,13 @@
         <button data-close="infoDialog" aria-label="Close information">X</button>
       </div>
       <div id="verdict">No recovery job yet.</div>
-      <details>
+      <details id="fullEvidence">
         <summary>Full JSON evidence</summary>
         <pre id="result"></pre>
       </details>
-      <h3>Activity</h3>
+      <h3>Recent activity</h3>
       <pre id="log"></pre>
+      <button id="downloadActivity" type="button">DOWNLOAD ACTIVITY LOG</button>
       <h3>Job artifacts</h3>
       <nav id="artifacts" aria-label="Job artifacts"></nav>
       <button data-close="infoDialog">OK</button>

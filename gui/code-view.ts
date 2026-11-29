@@ -20,6 +20,12 @@ export function createCodeViews() {
       const first = Math.max(0, Math.floor((editor.scrollTop - 9) / 19));
       const last = Math.min(offsets.length, first + Math.ceil(editor.clientHeight / 19) + 3);
       const value = text.slice(offsets[first] ?? 0, offsets[last] ?? text.length);
+      surface.classList.toggle('highlighted', value.length <= 64 * 1024);
+      if (value.length > 64 * 1024) {
+        painted.replaceChildren();
+        gutter.scrollTop = editor.scrollTop;
+        return;
+      }
       const pattern =
         id === 'markup'
           ? /<!--[\s\S]*?(?:-->|$)|<\/?[\w:-]+|[\w:-]+(?==)|"[^"\n]*"|'[^'\n]*'/g
@@ -63,7 +69,6 @@ export function createCodeViews() {
       for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1))
         offsets.push(at + 1);
       render();
-      surface.classList.add('highlighted');
       return offsets.length;
     });
   }

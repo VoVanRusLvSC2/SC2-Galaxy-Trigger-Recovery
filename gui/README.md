@@ -38,9 +38,9 @@ server; closing the browser tab alone does not stop an active recovery.
    `TriggerStrings.txt` to its locale's `LocalizedData` folder. A preview ZIP
    with a single unassigned `TriggerStrings.txt` puts that file at the ZIP root.
 
-**GEN INFO** contains live activity, qualified verdicts, artifacts and optional
-JSON evidence. A generated candidate or diagnostic preview is not automatically
-a strict PASS or Editor acceptance. Failed and unverified outputs retain those labels.
+**GEN INFO** shows recent activity and verdicts as work progresses. Download the
+activity log or expand the full JSON evidence for more detail. Failed and
+unverified outputs retain their verdicts.
 The percentage estimates completed processing stages, not remaining time. 100%
 means processing finished; the verdict still determines PASS or REVIEW. Failures
 retain their last percentage and show the reason in the footer. Source parser errors
@@ -51,7 +51,7 @@ declaration conflict can include `DECLARATION_DIFF.json` with the first change.
 ## Settings
 
 The restoration section starts with Automatic and attribute recovery. Enable
-**Recover Galaxy as editable GUI elements** to rebuild supported editable
+**Convert more Galaxy code to GUI** to rebuild supported editable
 functions and triggers from Galaxy, including packages with no `Triggers`.
 Recovered mod libraries group the results by source file and localize their
 folder labels. Settings never starts generation. Installation, output, benchmark,
@@ -59,8 +59,7 @@ format adapter and exact attribute-header index are under Advanced settings.
 Disabling attributes preserves existing Attributes and skips reconstruction;
 it does not suppress verification or turn missing evidence into PASS.
 
-Music, volume and background opacity apply immediately. Music uses an optional
-local audio file; no game soundtrack is bundled. Preferences and enabled library
+Background opacity applies immediately. Preferences and enabled library
 roots are saved per user under `%APPDATA%/SC2 Galaxy Trigger Recovery/settings.json`
 (on other systems, `~/.config/SC2 Galaxy Trigger Recovery/settings.json`). They survive
 server restarts and port changes. Full access is included; no private license key
@@ -107,7 +106,7 @@ and disks, a searchable Name/Type list, path bar, file name, filter and Open/Can
 The original MIT UI attribution remains in
 `licenses/LOCALIZATION_EDITOR_UI_LICENSE.txt`. Single-click selects; double-click
 or Enter opens. Escape and Cancel never leave an invisible native dialog running.
-Folder, JSON, local-library and audio fields share this component.
+Folder, JSON and local-library fields share this component.
 
 ## Architecture and validation
 

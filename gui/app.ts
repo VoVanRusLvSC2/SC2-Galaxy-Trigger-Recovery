@@ -12,9 +12,10 @@ import { createCodeViews } from './code-view.js';
 import type {
   RecoveryAdapter,
   JobSnapshot,
+  JobResultOverview,
   Artifact,
   AttributePreview,
-  DocumentPreview,
+  PagedDocumentPreview,
   MarkupPage,
   MarkupSummary,
   MarkupTreeRow,
@@ -32,25 +33,27 @@ let shownArtifacts = '';
 let shownResult = '';
 let originalMarkupText = '';
 let markupRequest = '';
-let markupPageRequest = 0;
+const pageRequests = { markup: 0, source: 0 };
 type MarkupPosition = { offset: number; lineOffset: number };
-let markupPage:
-  | {
-      artifact: Artifact;
-      output: string | undefined;
-      positions: MarkupPosition[];
-      index: number;
-      next: MarkupPosition | null;
-      paged: boolean;
-      remoteTree: boolean;
-      summary?: MarkupSummary;
-    }
-  | undefined;
+type CodeTarget = 'markup' | 'source';
+interface CodePage {
+  route: string;
+  artifact?: Artifact;
+  output: string | undefined;
+  positions: MarkupPosition[];
+  index: number;
+  next: MarkupPosition | null;
+  paged: boolean;
+  remoteTree: boolean;
+  summary?: MarkupSummary;
+}
+const codePages: Partial<Record<CodeTarget, CodePage>> = {};
+let sourceRequest = '';
 let attributesRequest = 0;
 let opening = false;
 let loadedMap = '';
 let recoveryNotice = '';
-let sourceFiles: DocumentPreview['sourceFiles'] = [];
+let sourceFiles: string[] = [];
 let inspectingMap = false;
 let canRepairGalaxyCopy = false;
 let automaticDefaults: Record<string, string> = {};
@@ -111,33 +114,39 @@ async function inspectMap(file: string) {
   if (!file) return;
   loadedMap = '';
   markupRequest = '';
-  markupPageRequest++;
-  markupPage = undefined;
-  element('markupPages').hidden = true;
-  element('markupPreviewNote').hidden = true;
-  metrics('markup', '');
+  sourceRequest = '';
+  for (const target of ['markup', 'source'] as const) {
+    pageRequests[target]++;
+    delete codePages[target];
+    element(target + 'Pages').hidden = true;
+    element(target + 'PreviewNote').hidden = true;
+    metrics(target, '');
+  }
   attributesRequest++;
   canRepairGalaxyCopy = false;
   inspectingMap = true;
   if (snapshot) render(snapshot);
   notice('Reading original archive...');
   try {
-    const value = await api<DocumentPreview>('inspect', {
+    const value = await api<PagedDocumentPreview>('inspect', {
       adapter: element<HTMLSelectElement>('adapter').value,
       path: file,
+      paged: true,
     });
-    metrics('source', value.source);
     sourceFiles = value.sourceFiles;
     const sourceFile = element<HTMLSelectElement>('sourceFile');
-    sourceFile.replaceChildren(...sourceFiles.map((file) => new Option(file.path, file.path)));
+    sourceFile.replaceChildren(...sourceFiles.map((file) => new Option(file, file)));
     sourceFile.hidden = sourceFiles.length < 2;
-    sourceFile.title = sourceFiles[0]?.path ?? 'No Galaxy source';
+    sourceFile.title = sourceFiles[0] ?? 'No Galaxy source';
     recoveryNotice = value.recoveryNotice ?? '';
     canRepairGalaxyCopy = value.canRepairGalaxyCopy === true;
-    metrics('markup', value.markup);
+    snapshot = await api<JobSnapshot>('state?view=summary');
+    await Promise.all([
+      value.hasMarkup && openCodePage('markup', 'original-preview?path=Triggers'),
+      sourceFiles[0] && openCodePage('source', originalSourceRoute(sourceFiles[0])),
+    ]);
     loadedMap = value.name;
     element('selectedFile').textContent = value.name;
-    element<HTMLInputElement>('field-input').value = value.name;
     const output = element<HTMLInputElement>('field-output');
     if (!output.value || output.value === suggestedOutput) output.value = value.suggestedOutput;
     suggestedOutput = value.suggestedOutput;
@@ -174,15 +183,6 @@ function configure() {
     input.required = field.required ?? false;
     input.value = automaticDefaults[field.key] || field.initial || '';
     row.append(input);
-    if (field.key === 'input') {
-      input.oninput = () => {
-        loadedMap = '';
-        if (snapshot) render(snapshot);
-      };
-      input.onchange = () => {
-        inspectMap(input.value).catch(fail);
-      };
-    }
     if (field.picker) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -193,7 +193,6 @@ function configure() {
           const selected = await choosePath(field.picker!, input.value);
           if (selected) {
             input.value = selected;
-            if (field.key === 'input') await inspectMap(selected);
           }
         } catch (error) {
           fail(error);
@@ -218,24 +217,28 @@ async function artifactText(artifact: Artifact) {
     ? (await response(route + '&format=text')).text()
     : (await api<{ text: string }>(route)).text;
 }
-async function openMarkupPage(
-  artifact: Artifact,
+const originalSourceRoute = (file: string) => 'original-preview?path=' + encodeURIComponent(file);
+const artifactRoute = (artifact: Artifact) => 'artifact?id=' + encodeURIComponent(artifact.id);
+
+async function openCodePage(
+  target: CodeTarget,
+  route: string,
+  artifact?: Artifact,
   positions: MarkupPosition[] = [{ offset: 0, lineOffset: 0 }],
   index = 0,
 ) {
-  const request = ++markupPageRequest;
+  const request = ++pageRequests[target];
   const output = snapshot.output;
-  const route = 'artifact?id=' + encodeURIComponent(artifact.id);
   const { offset, lineOffset } = positions[index]!;
   const page = await api<MarkupPage>(route + '&format=markup-page&offset=' + offset);
-  if (request !== markupPageRequest || output !== snapshot.output) return;
+  if (request !== pageRequests[target] || output !== snapshot.output) return;
   const paged = page.nextOffset !== null || index > 0;
+  const previous = codePages[target];
   const summary =
-    markupPage?.artifact.id === artifact.id && markupPage.output === output
-      ? markupPage.summary
-      : undefined;
-  const { lines, nextLineOffset } = metrics('markup', page.text, lineOffset, paged);
-  markupPage = {
+    previous?.route === route && previous.output === output ? previous.summary : undefined;
+  const { lines, nextLineOffset } = metrics(target, page.text, lineOffset, paged);
+  codePages[target] = {
+    route,
     artifact,
     output,
     positions,
@@ -245,13 +248,15 @@ async function openMarkupPage(
     remoteTree: page.remoteTree,
     summary,
   };
-  element<HTMLTextAreaElement>('markup').scrollTop = 0;
-  element('markupPages').hidden = !paged;
-  element('markupPreviewNote').hidden = !paged;
-  element<HTMLButtonElement>('markupPrevious').disabled = index === 0;
-  element<HTMLButtonElement>('markupNext').disabled = page.nextOffset === null;
+  const editor = element<HTMLTextAreaElement>(target);
+  editor.scrollTop = 0;
+  editor.scrollLeft = 0;
+  element(target + 'Pages').hidden = !paged;
+  element(target + 'PreviewNote').hidden = !paged;
+  element<HTMLButtonElement>(target + 'Previous').disabled = index === 0;
+  element<HTMLButtonElement>(target + 'Next').disabled = page.nextOffset === null;
   if (paged) {
-    const metric = element('markupMetric');
+    const metric = element(target + 'Metric');
     const range = `${(lineOffset + 1).toLocaleString()}–${(lineOffset + lines).toLocaleString()}`;
     const showSummary = (total?: MarkupSummary) => {
       const pageTotal = total ? ` of ${total.totalPages.toLocaleString()}` : '';
@@ -259,17 +264,17 @@ async function openMarkupPage(
       metric.textContent = `Page ${(index + 1).toLocaleString()}${pageTotal} · Lines ${range}${lineTotal}`;
     };
     showSummary(summary);
-    metric.title = `${(page.totalBytes / 1024 ** 2).toFixed(1)} MiB of XML`;
+    metric.title = `${(page.totalBytes / 1024 ** 2).toFixed(1)} MiB`;
     if (!summary) {
-      const currentPage = markupPage;
+      const currentPage = codePages[target];
       void api<MarkupSummary>(route + '&format=markup-summary')
         .then((total) => {
-          if (markupPage !== currentPage || snapshot.output !== output) return;
+          if (codePages[target] !== currentPage || snapshot.output !== output) return;
           currentPage.summary = total;
           showSummary(total);
         })
         .catch(() => {
-          if (markupPage === currentPage && snapshot.output === output)
+          if (codePages[target] === currentPage && snapshot.output === output)
             metric.textContent += ' · Totals unavailable';
         });
     }
@@ -277,12 +282,33 @@ async function openMarkupPage(
 }
 async function preview(artifact: Artifact) {
   if (artifact.kind === 'archive') return downloadArtifact(artifact);
-  if (artifact.kind === 'markup') return openMarkupPage(artifact);
+  if (artifact.kind === 'markup' || artifact.kind === 'script')
+    return openCodePage(
+      artifact.kind === 'markup' ? 'markup' : 'source',
+      artifactRoute(artifact),
+      artifact,
+    );
   const text = await artifactText(artifact);
-  if (artifact.kind === 'script') metrics('source', text);
-  else {
-    element('result').textContent = text;
-    element('result').parentElement!.setAttribute('open', '');
+  element('result').textContent = text;
+  element('result').parentElement!.setAttribute('open', '');
+}
+
+async function loadFullEvidence() {
+  const target = element('result');
+  if (target.textContent) return;
+  if (!snapshot.result) {
+    target.textContent = 'Full JSON evidence is available when recovery finishes.';
+    return;
+  }
+  const output = snapshot.output;
+  const loading = 'Reading full JSON evidence…';
+  target.textContent = loading;
+  try {
+    const text = await (await response('evidence')).text();
+    if (snapshot.output === output && target.textContent === loading) target.textContent = text;
+  } catch (error) {
+    if (snapshot.output === output && target.textContent === loading)
+      target.textContent = String(error);
   }
 }
 function download(blob: Blob, name: string) {
@@ -325,8 +351,7 @@ function render(state: JobSnapshot) {
     element<HTMLButtonElement>(id).disabled =
       active ||
       ((opening || inspectingMap) && ['generate', 'openFile'].includes(id)) ||
-      (id === 'generate' &&
-        (!loadedMap || loadedMap !== element<HTMLInputElement>('field-input').value));
+      (id === 'generate' && !loadedMap);
   element('generate').title = recoveryNotice;
   const repair = element<HTMLButtonElement>('repairGalaxyCopy');
   repair.hidden = !canRepairGalaxyCopy;
@@ -385,30 +410,12 @@ function render(state: JobSnapshot) {
       'Ready. Open a map and generate triggers. INSERT TRIGGERS INTO MAP saves a copy with the triggers embedded.';
   if (bottom) log.scrollTop = log.scrollHeight;
   element('output').textContent = state.output ?? '';
-  const resultText = JSON.stringify(state.result, null, 2) ?? '';
-  if (resultText !== shownResult) {
-    shownResult = resultText;
-    element('result').textContent = resultText;
-    const report = state.result as
-      | {
-          status?: string;
-          error?: string;
-          warning?: string;
-          embeddedGui?: {
-            recoveredFunctions: number;
-            functions?: number;
-            recoveredGlobals?: number;
-            embeddedInMod?: boolean;
-          };
-          dependencyWarnings?: {
-            substitutions?: { reference: string; file: string }[];
-            packages?: string[];
-            includes?: { from: string; include: string; symbols: string[] }[];
-          };
-          benchmark?: { passed?: boolean };
-          variants?: { status?: string; candidate?: string; benchmark?: { passed?: boolean } }[];
-        }
-      | undefined;
+  const resultKey = JSON.stringify([state.output, state.result]);
+  if (resultKey !== shownResult) {
+    shownResult = resultKey;
+    element('result').textContent = '';
+    if (element<HTMLDetailsElement>('fullEvidence').open) void loadFullEvidence();
+    const report = state.result as JobResultOverview | undefined;
     element('verdict').replaceChildren();
     if (report) {
       for (const variant of report.variants?.length ? report.variants : [report]) {
@@ -501,7 +508,7 @@ function render(state: JobSnapshot) {
     const requestedMarkup = markup ? `${state.output}/${markup.title}` : '';
     if (markup && requestedMarkup !== markupRequest) {
       markupRequest = requestedMarkup;
-      openMarkupPage(markup)
+      openCodePage('markup', artifactRoute(markup), markup)
         .then(() => {
           if (markupRequest !== requestedMarkup) return;
           if (embeddedMarkup)
@@ -513,10 +520,16 @@ function render(state: JobSnapshot) {
           if (markupRequest === requestedMarkup) fail(error);
         });
     }
-    if (source)
-      artifactText(source)
-        .then((text) => metrics('source', text))
-        .catch(fail);
+    const requestedSource = source && `${state.output}/${source.title}`;
+    if (
+      source &&
+      requestedSource &&
+      requestedSource !== sourceRequest &&
+      (!codePages.source || state.request?.repairGalaxyCopy)
+    ) {
+      sourceRequest = requestedSource;
+      void openCodePage('source', artifactRoute(source), source).catch(fail);
+    }
     const preparation = state.artifacts.find((a) => a.title === 'preparation.json');
     if (preparation)
       artifactText(preparation)
@@ -539,6 +552,7 @@ function isPackageGalaxy(item: Artifact) {
 }
 
 async function showTree(mode?: 'gui' | 'galaxy') {
+  const markupPage = codePages.markup;
   const request = ++treeRequest;
   const state = snapshot;
   const dialog = element<HTMLDialogElement>('treeDialog');
@@ -582,7 +596,7 @@ async function showTree(mode?: 'gui' | 'galaxy') {
       openWorkspaceKey = key;
       element('workspaceDetails').hidden = false;
     }
-  } else if (markupPage?.remoteTree) {
+  } else if (markupPage?.remoteTree && markupPage.artifact) {
     const artifact = markupPage.artifact;
     const route = 'artifact?format=markup-tree&id=' + encodeURIComponent(artifact.id);
     function hierarchyNode(row: MarkupTreeRow, ancestors: ReadonlySet<string>): HierarchyNode {
@@ -609,11 +623,13 @@ async function showTree(mode?: 'gui' | 'galaxy') {
       },
     );
   } else {
-    const stringsTitle = markupPage?.artifact.title.replace(/\/Triggers$/u, '/TriggerStrings.txt');
+    const stringsTitle = markupPage?.artifact?.title.replace(/\/Triggers$/u, '/TriggerStrings.txt');
     const strings = state.artifacts.find((item) => item.title === stringsTitle);
     const [markup, names] = await Promise.all([
       markupPage?.paged
-        ? artifactText(markupPage.artifact)
+        ? markupPage.artifact
+          ? artifactText(markupPage.artifact)
+          : response(markupPage.route + '&format=text').then((result) => result.text())
         : element<HTMLTextAreaElement>('markup').value,
       strings ? artifactText(strings) : '',
     ]);
@@ -699,6 +715,7 @@ async function startRecovery(repairGalaxyCopy = false) {
       input.value.trim(),
     ]),
   );
+  fields.input = loadedMap;
   const allFunctionsGui =
     /\.sc2mod$/iu.test(loadedMap) && element<HTMLInputElement>('allFunctionsGui').checked;
   try {
@@ -728,9 +745,9 @@ element('openFile').onclick = async () => {
   element<HTMLButtonElement>('cancel').disabled = false;
   notice('Choose one .SC2Map or .SC2Mod file.');
   try {
-    const selected = await choosePath('map', element<HTMLInputElement>('field-input').value);
+    const selected = await choosePath('map', loadedMap);
     if (selected) await inspectMap(selected);
-    else notice('File selection cancelled. You can also paste the map path in Settings.');
+    else notice('File selection cancelled.');
   } catch (error) {
     fail(error);
   } finally {
@@ -741,17 +758,22 @@ element('openFile').onclick = async () => {
 element('settingsButton').onclick = () => show('settingsDialog');
 element<HTMLSelectElement>('sourceFile').onchange = (event) => {
   const selected = (event.target as HTMLSelectElement).value;
-  const file = sourceFiles.find((entry) => entry.path === selected);
-  if (file) {
-    metrics('source', file.text);
+  if (sourceFiles.includes(selected)) {
     element('sourceFile').title = selected;
-    element<HTMLTextAreaElement>('source').scrollTop = 0;
-    element<HTMLTextAreaElement>('source').scrollLeft = 0;
-    element<HTMLTextAreaElement>('source').dispatchEvent(new Event('scroll'));
+    void openCodePage('source', originalSourceRoute(selected)).catch(fail);
   }
 };
 element('librariesButton').onclick = () => show('librariesDialog');
 element('infoButton').onclick = () => show('infoDialog');
+element('fullEvidence').addEventListener('toggle', () => {
+  if (element<HTMLDetailsElement>('fullEvidence').open) void loadFullEvidence();
+});
+element('downloadActivity').onclick = () => {
+  void response('activity')
+    .then((result) => result.blob())
+    .then((blob) => download(blob, 'Recovery-Activity.txt'))
+    .catch(fail);
+};
 element('attributesButton').onclick = () => {
   element<HTMLSelectElement>('attributeSource').value = snapshot?.recoveredArchive
     ? 'candidate'
@@ -763,18 +785,27 @@ element('attributeSource').onchange = () => void loadAttributes();
 element('treeButton').onclick = () => void showTree().catch(fail);
 element('guiTreeMode').onclick = () => void showTree('gui').catch(fail);
 element('galaxyTreeMode').onclick = () => void showTree('galaxy').catch(fail);
-element('markupPrevious').onclick = () => {
-  if (markupPage && markupPage.index > 0)
-    void openMarkupPage(markupPage.artifact, markupPage.positions, markupPage.index - 1).catch(
-      fail,
-    );
-};
-element('markupNext').onclick = () => {
-  if (!markupPage || markupPage.next === null) return;
-  const { artifact, positions, index, next } = markupPage;
-  const pages = [...positions.slice(0, index + 1), next];
-  void openMarkupPage(artifact, pages, index + 1).catch(fail);
-};
+for (const target of ['markup', 'source'] as const) {
+  element(target + 'Previous').onclick = () => {
+    const page = codePages[target];
+    if (page && page.index > 0)
+      void openCodePage(target, page.route, page.artifact, page.positions, page.index - 1).catch(
+        fail,
+      );
+  };
+  element(target + 'Next').onclick = () => {
+    const page = codePages[target];
+    if (!page?.next) return;
+    const { route, artifact, positions, index, next } = page;
+    void openCodePage(
+      target,
+      route,
+      artifact,
+      [...positions.slice(0, index + 1), next],
+      index + 1,
+    ).catch(fail);
+  };
+}
 element('insertTriggers').onclick = () => {
   const artifact = snapshot?.recoveredArchive ?? snapshot?.recoveredMarkup;
   if (!artifact || snapshot?.phase === 'cancelled') return;
@@ -821,6 +852,7 @@ element<HTMLFormElement>('exportForm').onsubmit = async (event) => {
     status.textContent = 'Enter a file name without path separators.';
     return;
   }
+  const markupPage = codePages.markup;
   const artifact = markupPage?.artifact;
   const dialog = element<HTMLDialogElement>('exportDialog');
   const bundle = event.submitter?.id === 'exportBundle';
@@ -835,6 +867,8 @@ element<HTMLFormElement>('exportForm').onsubmit = async (event) => {
       notice('Downloaded Triggers XML and matching name files.');
     } else if (artifact) {
       await downloadArtifact(artifact, name);
+    } else if (markupPage?.paged) {
+      download(await (await response(markupPage.route + '&format=text')).blob(), name);
     } else {
       download(new Blob([originalMarkupText], { type: 'application/xml' }), name);
     }
@@ -953,7 +987,7 @@ window.addEventListener('beforeunload', (event) => {
 async function poll() {
   if (stopping) return;
   try {
-    const state = await api<JobSnapshot>('state');
+    const state = await api<JobSnapshot>('state?view=summary');
     if (!stopping) render(state);
   } catch (error) {
     if (!stopping) fail(error);
@@ -978,7 +1012,7 @@ async function initialize() {
     option.textContent = adapter.title;
     element('adapter').append(option);
   }
-  const state = await api<JobSnapshot>('state');
+  const state = await api<JobSnapshot>('state?view=summary');
   if (state.request) element<HTMLSelectElement>('adapter').value = state.request.adapter;
   configure();
   if (state.request)

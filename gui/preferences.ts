@@ -9,10 +9,7 @@ export interface Preferences {
   firstAttributeDefaults: boolean;
   fullGui: boolean;
   allFunctionsGui: boolean;
-  musicEnabled: boolean;
-  musicVolume: number;
   backgroundOpacity: number;
-  musicPath: string;
   libraryRoots: { path: string; enabled: boolean }[];
 }
 export const preferenceDefaults: Preferences = {
@@ -20,10 +17,7 @@ export const preferenceDefaults: Preferences = {
   firstAttributeDefaults: false,
   fullGui: false,
   allFunctionsGui: false,
-  musicEnabled: false,
-  musicVolume: 0.22,
   backgroundOpacity: 0.87,
-  musicPath: '',
   libraryRoots: [],
 };
 export function validatePreferences(value: unknown): Preferences {
@@ -34,19 +28,17 @@ export function validatePreferences(value: unknown): Preferences {
     'firstAttributeDefaults',
     'fullGui',
     'allFunctionsGui',
-    'musicEnabled',
   ] as const)
     if (typeof data[key] !== 'boolean') throw Error('Invalid preference: ' + key);
-  for (const [key, min] of [
-    ['musicVolume', 0],
-    ['backgroundOpacity', 0.05],
-  ] as const)
-    if (!Number.isFinite(data[key]) || data[key] < min || data[key] > 1)
-      throw Error('Invalid preference: ' + key);
+  if (
+    !Number.isFinite(data.backgroundOpacity) ||
+    data.backgroundOpacity < 0.05 ||
+    data.backgroundOpacity > 1
+  )
+    throw Error('Invalid preference: backgroundOpacity');
   const validPath = (p: unknown): p is string =>
     typeof p === 'string' && p.length < 32768 && !/[\x00-\x1f]/.test(p);
   if (
-    !validPath(data.musicPath) ||
     !Array.isArray(data.libraryRoots) ||
     data.libraryRoots.length > 100 ||
     data.libraryRoots.some((r) => !r || !validPath(r.path) || typeof r.enabled !== 'boolean')

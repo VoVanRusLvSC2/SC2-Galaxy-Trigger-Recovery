@@ -82,9 +82,7 @@ export function createFilePicker(api: Api) {
               : 'StarCraft II map'
             : current.kind === 'json'
               ? 'JSON file'
-              : current.kind === 'audio'
-                ? 'Audio file'
-                : 'SC2 package';
+              : 'SC2 package';
       button.append(title, type);
       button.onclick = () => {
         if (!current) return;
@@ -193,9 +191,7 @@ export function createFilePicker(api: Api) {
             ? 'SC2 maps and mods (*.SC2Map, *.SC2Mod)'
             : kind === 'json'
               ? 'JSON files (*.json)'
-              : kind === 'audio'
-                ? 'Audio (*.wav, *.mp3, *.ogg, *.m4a)'
-                : 'SC2 maps and mods (*.SC2Map, *.SC2Mod)',
+              : 'SC2 maps and mods (*.SC2Map, *.SC2Mod)',
         kind,
       ),
     );

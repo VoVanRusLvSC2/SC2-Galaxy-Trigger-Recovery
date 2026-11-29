@@ -26,8 +26,8 @@ you want to open. The local interface opens in your default browser. Use the
 **X** button in the interface to stop the local server. [GUI guide](gui/README.md)
 
 Choose a `.SC2Map` or `.SC2Mod` archive or component folder, then select
-**GENERATE TRIGGERS**. For a package containing Galaxy with missing GUI, enable
-**Settings → Recover Galaxy as editable GUI elements** before generating. The app
+**GENERATE TRIGGERS**. **Settings → Convert more Galaxy code to GUI** can recover
+more of the embedded script. The app
 detects its recovery metadata and strict benchmark. **Settings → Advanced settings → Output folder**
 defaults to Downloads or your home folder. Choose an existing writable folder to get a separate
 subfolder for each run, or enter a new folder path inside an existing folder.
@@ -83,7 +83,7 @@ and copy the files to the matching paths in the map. **EXPORT XML ONLY** downloa
 Settings provides manual overrides under **Advanced settings**. The in-app chooser selects one
 `.SC2Map` or `.SC2Mod` package, never a game folder, and supports Cancel and Escape. Generation is
 available after a map or mod opens successfully. Settings contains no generation action.
-**Recover attributes when available** defaults on; disabling it preserves existing
+**Recover lobby attributes** defaults on; disabling it preserves existing
 Attributes without reconstructing missing definitions or their GUI. Strict
 verification is unchanged. The CLI equivalent is `--no-attribute-recovery`.
 

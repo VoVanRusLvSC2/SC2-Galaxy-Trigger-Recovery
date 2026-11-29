@@ -297,19 +297,19 @@ progress::-webkit-progress-value {
 .panel-header h2 {
   white-space: nowrap;
 }
-#markupPages:not([hidden]) {
+.preview-pages:not([hidden]) {
   display: inline-flex;
   gap: 4px;
 }
-#markupPages button {
+.preview-pages button {
   padding-inline: 8px;
 }
-#markupPages:not([hidden]) + .metric {
+.preview-pages:not([hidden]) + .metric {
   color: #c5f2da;
   font-size: 12px;
   white-space: normal;
 }
-#markupPreviewNote {
+.preview-note {
   margin: 0 0 8px;
   padding: 5px 8px;
   border-left: 2px solid #67d393;

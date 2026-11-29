@@ -10,7 +10,7 @@ import { unzipSync } from 'fflate';
 import { selectAdapter } from '../gui/dist/adapters.js';
 import { findInstallation } from '../gui/dist/defaults.js';
 import { createPreferenceStore, preferenceDefaults } from '../gui/dist/preferences.js';
-import { readMarkupPage, readMarkupSummary } from '../gui/dist/markup-preview.js';
+import { previewPageBytes, readMarkupPage, readMarkupSummary } from '../gui/dist/markup-preview.js';
 import { openLargeMarkupTree } from '../gui/dist/large-markup-tree.js';
 import {
   normalizeLibraryRoots,
@@ -83,7 +83,16 @@ assert.deepEqual(await store.read(), preferenceDefaults);
 await store.write({ ...preferenceDefaults, fullGui: true, backgroundOpacity: 0.53 });
 assert.equal((await createPreferenceStore(settingsFile).read()).fullGui, true);
 assert.equal((await createPreferenceStore(settingsFile).read()).backgroundOpacity, 0.53);
-await assert.rejects(store.write({ musicVolume: 1.1 }), /Invalid preference/);
+await assert.rejects(store.write({ backgroundOpacity: 1.1 }), /Invalid preference/);
+assert.deepEqual(
+  await store.write({
+    ...preferenceDefaults,
+    fullGui: true,
+    musicEnabled: true,
+    musicPath: 'legacy.mp3',
+  }),
+  { ...preferenceDefaults, fullGui: true },
+);
 await assert.rejects(
   store.write({ libraryRoots: [{ path: 'a', enabled: 'yes' }] }),
   /Invalid preference/,
@@ -183,7 +192,7 @@ try {
   );
   assert.equal((await api('preferences', preferenceDefaults)).status, 200);
   assert.equal((await api('preferences')).value.fullGui, false);
-  assert.equal((await api('music', { path: 'anything.exe' })).status, 400);
+  assert.equal((await api('music', { path: 'anything.exe' })).status, 404);
   const locations = await api('places');
   assert.equal(locations.status, 200);
   assert(locations.value.some((place) => place.name === 'Home' && path.isAbsolute(place.path)));
@@ -220,7 +229,7 @@ try {
     totalPages: pages.length,
   });
   await assert.rejects(() => readMarkupPage(largeMarkup, -1), /offset/u);
-  const boundaryMarkup = 'a'.repeat(1024 ** 2 - 1) + '\r\nsecond\rthird';
+  const boundaryMarkup = 'a'.repeat(previewPageBytes - 1) + '\r\nsecond\rthird';
   await fs.writeFile(largeMarkup, boundaryMarkup);
   const firstPage = await readMarkupPage(largeMarkup, 0);
   assert(!firstPage.text.endsWith('\r'), 'A page must not split a CRLF pair');
@@ -360,6 +369,46 @@ try {
   const folderMapPreview = await api('inspect', { adapter: 'sc2', path: componentMap });
   assert.equal(folderMapPreview.status, 200);
   assert.equal(folderMapPreview.value.canRecover, true);
+  const largeMap = path.join(temporary, 'Large preview.SC2Map');
+  const longSource = 'void InitMap() {}\r\n' + '// Пример Galaxy\r\n'.repeat(70000);
+  const longMarkup = '<TriggerData>\r\n' + '<!-- пример -->\r\n'.repeat(70000) + '</TriggerData>';
+  await fs.writeFile(
+    largeMap,
+    encodeFreshMpq([
+      { path: 'MapScript.galaxy', bytes: Buffer.from(longSource) },
+      { path: 'Triggers', bytes: Buffer.from(longMarkup) },
+    ]),
+  );
+  const bounded = await api('inspect', { adapter: 'sc2', path: largeMap, paged: true });
+  assert.equal(bounded.status, 200);
+  assert.equal(bounded.value.hasMarkup, true);
+  assert.deepEqual(bounded.value.sourceFiles, ['MapScript.galaxy']);
+  assert.equal(bounded.value.markup, undefined);
+  assert.equal(bounded.value.source, undefined);
+  for (const [file, expected, totalLines] of [
+    ['Triggers', longMarkup, 70002],
+    ['MapScript.galaxy', longSource, 70001],
+  ]) {
+    const route = 'original-preview?path=' + encodeURIComponent(file);
+    const sections = [];
+    let offset = 0;
+    while (offset !== null) {
+      const { status, value } = await api(route + '&offset=' + offset);
+      assert.equal(status, 200);
+      assert(Buffer.byteLength(value.text) <= previewPageBytes);
+      sections.push(value.text);
+      offset = value.nextOffset;
+    }
+    assert(sections.length > 1);
+    assert.equal(sections.join(''), expected);
+    const summary = await api(route + '&format=markup-summary');
+    assert.deepEqual(summary.value, { totalLines, totalPages: sections.length });
+  }
+  assert.equal((await api('original-preview?path=../package.json')).status, 400);
+  const originalText = await fetch(url + '/api/original-preview?path=Triggers&format=text', {
+    headers: { 'X-Recovery-Token': token },
+  });
+  assert.equal(await originalText.text(), longMarkup);
   const componentListing = await api('files', { kind: 'map', path: componentMap });
   assert.equal(componentListing.value.selected, await fs.realpath(componentMap));
   assert(
@@ -418,10 +467,7 @@ try {
   await assert.rejects(normalizeLibraryRoots([proof]), /Choose an SC2 package/);
   assert.equal((await api('library-root', { path: proof })).status, 400);
   assert.equal((await api('library-root', { path: mod })).value.path, await fs.realpath(temporary));
-  await fs.writeFile(path.join(temporary, 'track.ogg'), 'fixture');
-  const audioListing = await api('files', { kind: 'audio', path: temporary });
-  assert(audioListing.value.entries.some((e) => e.name === 'track.ogg'));
-  assert(!audioListing.value.entries.some((e) => e.name === 'attributes.json'));
+  assert.equal((await api('files', { kind: 'audio', path: temporary })).status, 400);
   const libraryListing = await api('files', { kind: 'library', path: temporary });
   assert(libraryListing.value.entries.some((e) => e.name === 'Dependency.SC2Mod'));
   const mapListing = await api('files', { kind: 'map', path: temporary });
@@ -483,6 +529,12 @@ try {
   assert(finished.log.includes('trigger-recovery:'));
   assert(finished.error.includes('trigger-recovery:') === false);
   assert(finished.progress.percent >= 0 && finished.progress.percent < 100);
+  const overview = (await api('state?view=summary')).value;
+  assert.equal(overview.phase, finished.phase);
+  assert.deepEqual(overview.progress, finished.progress);
+  assert.equal(overview.log, finished.log.slice(-32 * 1024));
+  const activity = await fetch(url + '/api/activity', { headers: { 'X-Recovery-Token': token } });
+  assert.equal(await activity.text(), finished.log);
   assert.equal(await fs.readFile(original, 'utf8'), 'deliberately invalid archive');
   const marker = path.join(outputParent, 'keep.txt');
   await fs.writeFile(marker, 'existing data');

@@ -165,7 +165,6 @@ const sc2: BackendAdapter = {
     description:
       'Recover editable GUI triggers from Galaxy. Preserve existing folders and authored script by default.',
     fields: [
-      { key: 'input', label: 'Source map or mod', required: true, picker: 'map' },
       {
         key: 'installation',
         label: 'StarCraft II folder (automatic; override if needed)',
@@ -240,6 +239,10 @@ export function selectAdapter(request: RecoveryRequest): BackendAdapter {
   if (!adapter) throw Error('Unsupported recovery adapter.');
   if (!request.fields || typeof request.fields !== 'object' || typeof request.fullGui !== 'boolean')
     throw Error('Invalid recovery request.');
+  if (typeof request.fields.input !== 'string' || !request.fields.input.trim())
+    throw Error('Choose a map or mod with Open File.');
+  if (request.fields.input.length > 32000 || /[\x00-\x1f]/u.test(request.fields.input))
+    throw Error('Invalid source path.');
   if (request.allFunctionsGui !== undefined && typeof request.allFunctionsGui !== 'boolean')
     throw Error('Invalid all-functions GUI option.');
   if (request.recoverAttributes !== undefined && typeof request.recoverAttributes !== 'boolean')

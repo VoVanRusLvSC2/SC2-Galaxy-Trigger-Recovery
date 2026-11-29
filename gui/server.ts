@@ -7,12 +7,15 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { MessageChannel, Worker } from 'node:worker_threads';
 import { adapters, inspectSc2Attributes, selectAdapter } from './adapters.js';
 import {
   triggerPreviewLimit,
   type JobSnapshot,
+  type JobResultOverview,
   type RecoveryRequest,
   type Artifact,
+  type DocumentPreview,
 } from './contracts.js';
 import { discoverDefaults } from './defaults.js';
 import { listFiles, filePlaces } from './files.js';
@@ -41,10 +44,41 @@ let retainedInstallation: string | undefined;
 let starting = false;
 let inspecting = false;
 let inspectedPackage: string | undefined;
+let previewWorker: Worker | undefined;
 let artifacts = new Map<string, string>();
 let markupTree: { key: string; read: ReturnType<typeof openLargeMarkupTree> } | undefined;
 let markupSummary: { key: string; read: ReturnType<typeof readMarkupSummary> } | undefined;
 let progressTail = '';
+
+function previewRequest<T>(thread: Worker, request: Record<string, unknown>) {
+  if (thread.threadId === -1) throw Error('Archive preview worker stopped.');
+  const { port1, port2 } = new MessageChannel();
+  return new Promise<T>((resolve, reject) => {
+    const close = () => {
+      port1.close();
+      thread.off('error', failed);
+      thread.off('exit', stopped);
+    };
+    const failed = (error: Error) => {
+      close();
+      reject(error);
+    };
+    const stopped = () => failed(Error('Archive preview worker stopped.'));
+    thread.once('error', failed);
+    thread.once('exit', stopped);
+    port1.once('message', (message: { error?: string; value: T }) => {
+      close();
+      if (message.error) reject(Error(message.error));
+      else resolve(message.value);
+    });
+    try {
+      thread.postMessage({ ...request, reply: port2 }, [port2]);
+    } catch (error) {
+      port2.close();
+      failed(error as Error);
+    }
+  });
+}
 const log = (chunk: string) => {
   state.log = (state.log + chunk).slice(-limit);
   const lines = (progressTail + chunk).split(/\r?\n/);
@@ -476,11 +510,43 @@ function json(res: http.ServerResponse, data: unknown, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
+
+function uiState(): JobSnapshot {
+  const report = state.result as JobResultOverview | undefined;
+  const warnings = report?.dependencyWarnings;
+  const result: JobResultOverview | undefined = report && {
+    status: report.status,
+    error: report.error?.split('\n', 1)[0],
+    warning: report.warning,
+    benchmark: report.benchmark && { passed: report.benchmark.passed },
+    variants: report.variants?.map(({ status, candidate, benchmark }) => ({
+      status,
+      candidate,
+      benchmark: benchmark && { passed: benchmark.passed },
+    })),
+    embeddedGui: report.embeddedGui && {
+      recoveredFunctions: report.embeddedGui.recoveredFunctions,
+      functions: report.embeddedGui.functions,
+      embeddedInMod: report.embeddedGui.embeddedInMod,
+    },
+    dependencyWarnings: warnings && {
+      substitutions: warnings.substitutions?.slice(0, 20),
+      packages: warnings.packages?.slice(0, 20),
+      includes: warnings.includes?.slice(0, 20).map(({ from, include, symbols }) => ({
+        from,
+        include,
+        symbols: symbols.slice(0, 8),
+      })),
+    },
+  };
+  return { ...state, log: state.log.slice(-32 * 1024), result };
+}
+
 const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
   );
   res.setHeader('Referrer-Policy', 'no-referrer');
   try {
@@ -494,7 +560,29 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) {
       if (req.headers['x-recovery-token'] !== token)
         return json(res, { error: 'Session token required.' }, 403);
-      if (req.method === 'GET' && url.pathname === '/api/state') return json(res, state);
+      if (req.method === 'GET' && url.pathname === '/api/state')
+        return json(res, url.searchParams.get('view') === 'summary' ? uiState() : state);
+      if (req.method === 'GET' && url.pathname === '/api/activity') {
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(state.log);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/evidence') {
+        const item = state.artifacts.find(
+          ({ title }) => title === 'candidates/recovered/RESULT.json',
+        );
+        if (!item) throw Error('Full JSON evidence is available when recovery finishes.');
+        const file = await resolveArtifact(item.id);
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        const stream = createReadStream(file);
+        stream.on('error', () => res.destroy());
+        return stream.pipe(res);
+      }
       if (req.method === 'GET' && url.pathname === '/api/places')
         return json(res, await filePlaces());
       if (req.method === 'GET' && url.pathname === '/api/defaults') return json(res, defaults);
@@ -509,29 +597,6 @@ const server = http.createServer(async (req, res) => {
         );
         const roots = await normalizeLibraryRoots([input.path]);
         return json(res, { path: roots[0] });
-      }
-      if (req.method === 'POST' && url.pathname === '/api/music') {
-        const input = await body(req);
-        if (typeof input.path !== 'string' || !/\.(wav|mp3|ogg|m4a)$/i.test(input.path))
-          throw Error('Choose a supported local audio file.');
-        const file = await fs.realpath(input.path),
-          info = await fs.stat(file);
-        if (!info.isFile() || info.size > 64 * 1024 ** 2)
-          throw Error('Audio exceeds 64 MiB or is not a file.');
-        const types: Record<string, string> = {
-          '.wav': 'audio/wav',
-          '.mp3': 'audio/mpeg',
-          '.ogg': 'audio/ogg',
-          '.m4a': 'audio/mp4',
-        };
-        res.writeHead(200, {
-          'Content-Type': types[path.extname(file).toLowerCase()]!,
-          'Cache-Control': 'no-store',
-        });
-        const stream = createReadStream(file);
-        stream.on('error', () => res.destroy());
-        stream.pipe(res);
-        return;
       }
       if (req.method === 'GET' && url.pathname === '/api/adapters')
         return json(
@@ -560,7 +625,24 @@ const server = http.createServer(async (req, res) => {
         if (!adapter) throw Error('Unsupported recovery adapter.');
         inspecting = true;
         try {
-          const preview = await adapter.inspect(input.path);
+          const thread = new Worker(new URL('./preview-worker.js', import.meta.url));
+          thread.on('error', () => {});
+          let preview: Pick<DocumentPreview, 'name'>;
+          try {
+            preview = await previewRequest(thread, {
+              adapter: adapter.info.id,
+              input: input.path,
+              paged: input.paged === true,
+            });
+          } catch (error) {
+            void thread.terminate();
+            throw error;
+          }
+          if (previewWorker) void previewWorker.terminate();
+          previewWorker = thread;
+          thread.once('exit', () => {
+            if (previewWorker === thread) previewWorker = undefined;
+          });
           inspectedPackage = preview.name;
           state = {
             phase: 'idle',
@@ -573,6 +655,25 @@ const server = http.createServer(async (req, res) => {
         } finally {
           inspecting = false;
         }
+      }
+      if (req.method === 'GET' && url.pathname === '/api/original-preview') {
+        if (!previewWorker) throw Error('Open a map or mod first.');
+        const file = url.searchParams.get('path') ?? 'Triggers';
+        const full = url.searchParams.get('format') === 'text';
+        const payload = await previewRequest(previewWorker, {
+          path: file,
+          full,
+          summary: url.searchParams.get('format') === 'markup-summary',
+          offset: Number(url.searchParams.get('offset') ?? 0),
+        });
+        if (full) {
+          res.writeHead(200, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          return res.end(payload as Uint8Array);
+        }
+        return json(res, payload);
       }
       if (req.method === 'GET' && url.pathname === '/api/attributes') {
         const source = url.searchParams.get('source');
@@ -615,12 +716,13 @@ const server = http.createServer(async (req, res) => {
         const download = url.pathname === '/api/download';
         const markup = path.basename(actual).toLowerCase() === 'triggers';
         const format = url.searchParams.get('format');
-        if (!download && markup && format === 'markup-page')
+        const previewable = markup || /\.galaxy$/iu.test(actual);
+        if (!download && previewable && format === 'markup-page')
           return json(
             res,
             await readMarkupPage(actual, Number(url.searchParams.get('offset') ?? 0)),
           );
-        if (!download && markup && format === 'markup-summary') {
+        if (!download && previewable && format === 'markup-summary') {
           const stat = await fs.stat(actual);
           const key = JSON.stringify([actual, stat.size, stat.mtimeMs, stat.ctimeMs]);
           if (markupSummary?.key !== key) {
@@ -723,6 +825,7 @@ const server = http.createServer(async (req, res) => {
 });
 server.once('close', () => {
   if (retainedWorker?.connected) retainedWorker.disconnect();
+  if (previewWorker) void previewWorker.terminate();
 });
 server.listen(0, '127.0.0.1', () => {
   const url = 'http://127.0.0.1:' + (server.address() as import('node:net').AddressInfo).port;
