@@ -27,7 +27,7 @@ config:
     padding: 10
     wrappingWidth: 200
 ---
-flowchart TB
+flowchart RL
     accTitle: StarCraft II trigger recovery pipeline
     accDescr: Follow a map or mod from Galaxy parsing and symbol resolution through GUI reconstruction, including the Full GUI path for source-only packages, to archive verification and separate SC2 Editor checks.
 
