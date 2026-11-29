@@ -1798,7 +1798,8 @@ export async function convertMapJob(
         }
 
         progress('Verifying trigger markup and localized text', 73);
-        const triggersPath = path.join(directory, 'components/Triggers');
+        const componentStage = path.join(directory, 'components');
+        const triggersPath = path.join(componentStage, 'Triggers');
         const stagedXml = await readFile(triggersPath, 'utf8');
         let triggerXml = stagedXml;
         let packedStartup = sourceStartupDependencies.capability;
@@ -1825,15 +1826,48 @@ export async function convertMapJob(
 
           assert(nativeDocument?.triggerData, 'Need actual mounted NativeLib for GUI text calls');
 
+          const stagedGameStrings = new Map(
+            await Promise.all(
+              manifest.components
+                .filter(({ path: name }) => /\/LocalizedData\/GameStrings\.txt$/iu.test(name))
+                .map(async ({ path: name }) => [
+                  name.slice(0, 4),
+                  await readFile(path.join(componentStage, name)),
+                ]),
+            ),
+          );
           const gui = recoverLocalizedExternalGui({
             triggerXml: before,
             localizedTables: localized,
+            stagedGameStrings,
+            preferredLocale: locale,
             nativeTriggerData: nativeDocument.triggerData,
             source: script,
           });
 
+          for (const table of gui.updatedGameStrings) {
+            const name = `${table.locale}.SC2Data/LocalizedData/GameStrings.txt`;
+            const file = path.join(componentStage, name);
+            await mkdir(path.dirname(file), { recursive: true });
+            await writeFile(file, table.bytes);
+            const component = { path: name, bytes: table.bytes.length, sha256: sha(table.bytes) };
+            const staged = manifest.components.find((entry) => entry.path === name);
+            if (staged) Object.assign(staged, component);
+            else manifest.components.push(component);
+            const localization = manifest.localization.find((entry) => entry.path === name);
+            if (localization) localization.addedKeys += table.added;
+            else
+              manifest.localization.push({
+                path: name,
+                originalKeysPreserved: true,
+                addedKeys: table.added,
+                conflictsRetainedAsOriginal: 0,
+              });
+          }
+
           await save(path.join(directory, 'GUI_TEXT_RECOVERY_PROOF.json'), {
             changes: gui.changes,
+            localizedAdditions: gui.localizedAdditions,
             nativeCallChanges: gui.nativeCallChanges,
             keyRetentionProof: gui.keyRetentionProof,
             refusedLiteralForms: gui.refused,

@@ -1,6 +1,5 @@
-// A GUI text literal may compile to StringExternal("") when its key is absent
-// in the Editor's active locale. Keep the authored lookup as the actual loaded
-// native GUI call if any supplied locale lacks a unique nonempty value.
+// The Editor needs the parameter's own text in its active locale. Fill absent
+// translations from the source map's primary table before selecting GUI literals.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
@@ -11,6 +10,7 @@ import {
 import { parseOwnedTriggerDocument } from './trigger-document-scope.mjs';
 import { xmlTree } from '../../sdk/local-identifier/modules/triggers/shared/trigger-document/lossless-xml.js';
 import { parseLocalizedValueTable } from '../../libraries/gui/localized-value-retention.mjs';
+import { mergeLocalization } from '../../utilities/merge-localization.mjs';
 import { applyDisjointXmlPatches } from '../../utilities/apply-disjoint-xml-patches.mjs';
 import { recoverLocalizedExternalGui as original } from './localized-external-gui.mjs';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -23,6 +23,8 @@ const escape = (s) =>
 export function recoverLocalizedExternalGui({
   triggerXml,
   localizedTables,
+  stagedGameStrings = new Map(),
+  preferredLocale,
   nativeTriggerData,
   source,
 }) {
@@ -42,12 +44,20 @@ export function recoverLocalizedExternalGui({
     forEachChild(n, visit);
   };
   visit(ast);
+  const sourceTable = localizedTables.find((t) => t.locale === preferredLocale);
+  const fallback = parseLocalizedValueTable(Buffer.from(sourceTable?.gameStrings ?? '')).values;
   const tables = localizedTables
     .filter((t) => /^[a-z]{2}[A-Z]{2}$/u.test(t.locale ?? ''))
-    .map((t) => ({
-      locale: t.locale,
-      values: parseLocalizedValueTable(Buffer.from(t.gameStrings ?? '', 'utf8')).values,
-    }));
+    .map((t) => {
+      const gameStrings = Buffer.from(stagedGameStrings.get(t.locale) ?? t.gameStrings ?? '');
+      return {
+        locale: t.locale,
+        gameStrings,
+        hasSourceTable: typeof t.gameStrings === 'string',
+        values: parseLocalizedValueTable(gameStrings).values,
+        added: new Map(),
+      };
+    });
   assert.equal(new Set(tables.map((t) => t.locale)).size, tables.length, 'DUPLICATE_REAL_LOCALE');
   const libs = parseOwnedTriggerDocument(triggerXml),
     tree = xmlTree(triggerXml),
@@ -84,7 +94,15 @@ export function recoverLocalizedExternalGui({
           const v = t.values.get(key);
           return !v || v.length !== 1 || v.includes('');
         });
-        if (!tables.length || missing.length) {
+        const original = fallback.get(key);
+        if (
+          missing.length &&
+          original?.length === 1 &&
+          original[0] &&
+          missing.every((t) => t.hasSourceTable && !t.values.has(key))
+        ) {
+          for (const t of missing) t.added.set(key, original[0]);
+        } else if (!tables.length || missing.length) {
           assert(!n.selfClosing && Number.isInteger(n.closeStart), 'TEXT_PARAM_INSERTION_UNPROVEN');
           patches.push({
             start: n.closeStart,
@@ -104,8 +122,23 @@ export function recoverLocalizedExternalGui({
     for (const c of n.children) walk(c, owner);
   };
   walk(tree, implicit);
+  const localizedAdditions = [];
+  const updatedGameStrings = [];
+  const literalTables = tables.map((t) => {
+    let bytes = t.gameStrings;
+    if (t.added.size) {
+      const addition = [...t.added].map(([key, value]) => `${key}=${value}`).join('\n');
+      const merged = mergeLocalization(bytes, addition);
+      assert.equal(merged.added, t.added.size, 'LOCALIZED_GUI_FALLBACK_KEY_ALREADY_EXISTS');
+      bytes = merged.bytes;
+      updatedGameStrings.push({ locale: t.locale, bytes, added: merged.added });
+      for (const key of t.added.keys())
+        localizedAdditions.push({ key, locale: t.locale, sourceLocale: preferredLocale });
+    }
+    return { locale: t.locale, gameStrings: bytes.toString('utf8') };
+  });
   const augmented = applyDisjointXmlPatches(triggerXml, patches),
-    result = original({ triggerXml: augmented, localizedTables, nativeTriggerData });
+    result = original({ triggerXml: augmented, localizedTables: literalTables, nativeTriggerData });
   const parsed = parseOwnedTriggerDocument(result.triggerXml);
   for (const r of retained) {
     const p = parsed.get(r.library)?.elementsByType.Param?.[r.id];
@@ -116,13 +149,15 @@ export function recoverLocalizedExternalGui({
   }
   return {
     ...result,
+    updatedGameStrings,
+    localizedAdditions,
     keyRetentionProof: {
       kind: 'AUTHORED_EXTERNAL_KEYS_PRESERVED_ACROSS_PARTIAL_LOCALES',
       sourceSha256: sha(source),
       beforeSha256: sha(triggerXml),
       afterSha256: sha(result.triggerXml),
       retained,
-      localesModified: false,
+      localesModified: updatedGameStrings.length > 0,
       newNativeDefinitions: 0,
       rawCodeRemainingForRetainedKeys: 0,
     },

@@ -25,6 +25,8 @@ import { xmlTree } from '../src/sdk/array-values/modules/triggers/shared/trigger
 import { transferOwnedTriggerStorage } from '../src/conversion/native-expression-identity/owned-trigger-storage-transfer.transaction-alternate.mjs';
 import { verifyOwnedTriggerStorageTransfer } from '../src/conversion/native-expression-identity/owned-trigger-storage-transfer.transaction.mjs';
 import { createNativeGuiSourceInterfaces } from '../src/conversion/dependency-document-root/native-gui-source-interfaces.naming-index.r1820.mjs';
+import { recoverLocalizedExternalGui } from '../src/conversion/implicit-gui-localization/localized-external-key-retention.mjs';
+import { parseOwnedTriggerDocument } from '../src/conversion/implicit-gui-localization/trigger-document-scope.mjs';
 
 const xml = `<?xml version="1.0"?>
 <TriggerData Version="2"><!-- authored bytes stay intact -->
@@ -264,6 +266,40 @@ assert.throws(
   () => checkCatalog([{ ...pins[0], sha256: pins[1].sha256 }]),
   /NATIVE_GUI_PIN_LIBRARY_MISSING/u,
 );
+
+const textIds = ['AAAA0001', 'AAAA0002', 'AAAA0003', 'AAAA0004'];
+const [missing, empty, conflicting, staged] = textIds.map((id) => `Param/Value/${id}`);
+const german = `${empty}=\r\n${conflicting}=first\r\n${conflicting}=second\r\n`;
+const stagedGerman = german + `${staged}=already recovered\r\n`;
+const localizedGui = recoverLocalizedExternalGui({
+  triggerXml: `<TriggerData><Root/>${textIds
+    .map((id) => `<Element Type="Param" Id="${id}"><ValueType Type="text"/></Element>`)
+    .join('')}</TriggerData>`,
+  localizedTables: [
+    { locale: 'enUS', gameStrings: textIds.map((id) => `Param/Value/${id}=Text ${id}`).join('\n') },
+    { locale: 'deDE', gameStrings: german },
+  ],
+  stagedGameStrings: new Map([['deDE', stagedGerman]]),
+  preferredLocale: 'enUS',
+  nativeTriggerData: `<TriggerData><Library Id="Ntve"><Root/>
+<Element Type="FunctionDef" Id="BC53F705"><Identifier>StringExternal</Identifier><FlagCall/><FlagNative/><ReturnType><Type Value="text"/></ReturnType><Parameter Type="ParamDef" Library="Ntve" Id="B1308F64"/></Element>
+<Element Type="ParamDef" Id="B1308F64"><ParameterType><Type Value="string"/></ParameterType></Element>
+</Library></TriggerData>`,
+  source: `void Test() { ${textIds.map((id) => `StringExternal("Param/Value/${id}");`).join(' ')} }`,
+});
+assert.deepEqual(localizedGui.localizedAdditions, [
+  { key: missing, locale: 'deDE', sourceLocale: 'enUS' },
+]);
+assert.equal(
+  localizedGui.updatedGameStrings[0].bytes.toString(),
+  stagedGerman + `${missing}=Text AAAA0001\r\n`,
+);
+const [guiLibrary] = parseOwnedTriggerDocument(localizedGui.triggerXml).values();
+const params = guiLibrary.elementsByType.Param;
+assert.equal(params.AAAA0001.valueType.type, 'text');
+assert.equal(params.AAAA0001.functionCall, undefined);
+assert(params.AAAA0002.functionCall && params.AAAA0003.functionCall);
+assert.equal(params.AAAA0004.functionCall, undefined);
 
 console.log(
   'Authored runtime passed: implicit/explicit scope, SubFunction ownership, colliding library IDs, complete reference inventory and surgical byte preservation.',

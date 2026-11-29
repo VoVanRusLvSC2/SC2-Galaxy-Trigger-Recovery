@@ -30,6 +30,7 @@ import { xmlTree } from '../sdk/array-values/modules/triggers/shared/trigger-doc
 import { recoverEmbeddedModGui } from './embedded-mod-gui.mjs';
 import { embeddedFolderStrings } from './embedded-galaxy-folders.mjs';
 import { mergeLocalization } from '../utilities/merge-localization.mjs';
+import { recoverLocalizedExternalGui } from '../conversion/implicit-gui-localization/localized-external-key-retention.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = async (file) => JSON.parse(await fs.readFile(file, 'utf8'));
@@ -164,6 +165,9 @@ try {
   result.primaryLocale = primary.locale;
   let markup = originalXml;
   const options = new Map();
+  const nativeTextGui = map
+    ? dependencies.find((item) => item.sourcePath?.toLowerCase().endsWith('nativelib.triggerlib'))
+    : undefined;
   const oracle = process.env.SC2_TRIGGER_BENCHMARK_ROOT ? await openPinnedUserOracle() : undefined;
   const previewEmbedded =
     fullModGui &&
@@ -251,6 +255,18 @@ try {
       ? recovered.output.triggerData
       : mergeLibrary(markup, recovered.output.triggerData, unit.libraryId);
     assertNoNewRawGui(originalXml, markup);
+    const originalGameTables =
+      nativeTextGui && markup !== originalXml
+        ? tables.map(({ locale, folder, gameStrings }) => ({
+            locale,
+            gameStrings: config.entries.some(
+              ({ path: name }) =>
+                name.toLowerCase() === `${folder}/LocalizedData/GameStrings.txt`.toLowerCase(),
+            )
+              ? gameStrings
+              : undefined,
+          }))
+        : undefined;
     for (const table of tables) {
       const update = recovered.output.localizedStrings?.find(
         (item) => item.locale === table.locale,
@@ -263,6 +279,21 @@ try {
         table.gameStrings,
         update?.gameStrings ?? (table === primary ? recovered.output.gameStrings : ''),
       );
+    }
+    if (originalGameTables) {
+      const gui = recoverLocalizedExternalGui({
+        triggerXml: markup,
+        localizedTables: originalGameTables,
+        stagedGameStrings: new Map(tables.map(({ locale, gameStrings }) => [locale, gameStrings])),
+        preferredLocale: primary.locale,
+        nativeTriggerData: nativeTextGui.triggerData,
+        source: input.script,
+      });
+      markup = gui.triggerXml;
+      assertNoNewRawGui(originalXml, markup);
+      for (const { locale, bytes } of gui.updatedGameStrings)
+        tables.find((table) => table.locale === locale).gameStrings = bytes.toString('utf8');
+      result.localizedTextFallbacks = gui.localizedAdditions;
     }
     options.set(unit.libraryId, {
       ...recovered.output.generationOptions,
