@@ -17,6 +17,22 @@ failed input validation or failed variants. `GENERATED` means candidate creation
 and recorded offline checks; inspect variant/comparison/attribute evidence before
 claiming equivalence. It is not an Editor or gameplay acceptance.
 
+For `.SC2Mod` files, `recover --full-gui --benchmark <pinned-distribution>`
+indexes the embedded Galaxy files even when the mod lacks `Triggers` or
+generated library pairs. It adds the verified library and its localization to
+the recovered mod copy. `EMBEDDED_GUI_PREVIEW` contains the library and the
+Galaxy emitted from it, together with coverage, unresolved dependencies and
+compiler-template verification. The mod candidate retains its runtime files.
+Full GUI recovery writes names for the 13 StarCraft II locales. It keeps
+existing translations, uses Galaxy identifiers when the source has no name
+translation, and localizes generated library and folder labels.
+Recovered mod libraries follow the package's folder structure. Each Galaxy
+file has its own folder, and generated shared elements have a separate folder.
+
+`recover --all-functions-gui` creates a source catalog using inactive Custom
+Script blocks. Its `GALAXY_COMPARISON.json` checks the original files, the
+runtime copy and the reconstructed source byte for byte.
+
 ## Job document
 
 | Field | Meaning |
@@ -30,7 +46,7 @@ claiming equivalence. It is not an Editor or gameplay acceptance.
 | `job` | Isolated candidate/evidence directory below `outputRoot` |
 | `outputRoot` | Explicit output boundary; default is `<checkout>/output` |
 | `mpq` | Path to the compatible MPQ CLI used to add candidate components |
-| `guiRecoveryMode` | Optional `preserve-source` (default) or explicit `full-gui` |
+| `guiRecoveryMode` | Optional `preserve-source` (default), `full-gui` or mod-only `all-functions-gui` |
 | `attributeIndex` | Optional exact archive-bound attribute-header index |
 | `localizations` | Optional verified localization-update document |
 | `editorVersion` | Optional explicit `{major, minor, patch, build}`; must match the pinned installed build |

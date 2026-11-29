@@ -2,16 +2,16 @@
 
 **Galaxy to GUI trigger recovery for StarCraft II.** Convert `MapScript.galaxy` into editable `Triggers` XML for the SC2 Editor. The tool works with `.SC2Map` maps and `.SC2Mod` mods and preserves existing trigger folders and Custom Script where possible.
 
-## Version 3.1.6
+## Version 3.2.0
 
-[Download 3.1.6 for Windows x64](https://github.com/VoVanRusLvSC2/SC2-Galaxy-Trigger-Recovery/releases/tag/v3.1.6)
+[Download 3.2.0 for Windows x64](https://github.com/VoVanRusLvSC2/SC2-Galaxy-Trigger-Recovery/releases/tag/v3.2.0)
 
 - **Installed-SC2** uses data from your StarCraft II installation and can recover missing map lobby attributes.
 - **Standalone** downloads a pinned metadata snapshot during setup and runs without StarCraft II. Its recovered output is marked for Editor review.
 
 Open **`Open Recovery.cmd`** from the installed or extracted folder. Select a map or mod and click **Generate Triggers**. For a map, **Insert Triggers Into Map** downloads a recovered copy. The interface also offers a separate Triggers XML download. [Installation and launch guide](INSTALL.md)
 
-Version 3.1.6 displays stored attribute defaults and can optionally fill missing defaults in recovered game attributes with their first known value. It also restores supported embedded helper libraries as editable map functions.
+To rebuild GUI from Galaxy in a map or mod that lacks `Triggers`, enable **Settings → Recover Galaxy as editable GUI elements**, then select **Generate Triggers**. In recovered mod libraries, functions and variables are grouped by their source Galaxy files. New folder labels are available in all 13 StarCraft II locales. Use **Libraries** to provide any custom dependencies your package requires.
 
 ## How recovery works
 

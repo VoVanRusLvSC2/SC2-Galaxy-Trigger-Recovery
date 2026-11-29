@@ -9,6 +9,8 @@ import { once } from 'node:events';
 import { selectAdapter } from '../gui/dist/adapters.js';
 import { findInstallation } from '../gui/dist/defaults.js';
 import { createPreferenceStore, preferenceDefaults } from '../gui/dist/preferences.js';
+import { readMarkupPage } from '../gui/dist/markup-preview.js';
+import { openLargeMarkupTree } from '../gui/dist/large-markup-tree.js';
 import {
   normalizeLibraryRoots,
   assertPreparedLibraryRoots,
@@ -47,6 +49,12 @@ assert(standaloneArgs.includes('--resources') && standaloneArgs.includes('--benc
 assert(!standaloneArgs.includes('--sc2'));
 const modRequest = { ...request, fields: { ...request.fields, input: 'C:\\maps\\Library.SC2Mod' } };
 assert.equal(selectAdapter(modRequest).command(modRequest, root)[2], modRequest.fields.input);
+const allFunctions = { ...modRequest, allFunctionsGui: true };
+assert(selectAdapter(allFunctions).command(allFunctions, root).includes('--all-functions-gui'));
+assert.throws(
+  () => selectAdapter(request).command({ ...request, allFunctionsGui: true }, root),
+  /requires an SC2 mod/,
+);
 assert.equal(argv[2], request.fields.input);
 assert(argv.includes('--attribute-index'));
 assert(argv.includes('--benchmark'));
@@ -154,7 +162,7 @@ try {
   );
   assert.equal((await fetch(url + '/app.js')).status, 200);
   assert.equal((await fetch(url + '/picker.js')).status, 200);
-  for (const module of ['hierarchy', 'search', 'settings-view'])
+  for (const module of ['hierarchy', 'workspace', 'search', 'settings-view'])
     assert.equal((await fetch(url + '/' + module + '.js')).status, 200);
   assert.equal((await fetch(url + '/preferences.js')).status, 404);
   async function api(route, data) {
@@ -190,6 +198,42 @@ try {
   assert.equal((await api('recover', { ...request, adapter: 'other' })).status, 400);
   // Windows runners may expose TEMP through an 8.3 alias. The picker returns real paths.
   const temporary = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'recovery-gui-')));
+  const largeMarkup = path.join(temporary, 'Triggers');
+  const originalMarkup =
+    '<TriggerData>\r\n<!--' + '😀я'.repeat(180000) + '-->\r\n</TriggerData>\r\n';
+  await fs.writeFile(largeMarkup, originalMarkup);
+  const pages = [];
+  let offset = 0;
+  do {
+    const page = await readMarkupPage(largeMarkup, offset);
+    assert.equal(page.totalBytes, Buffer.byteLength(originalMarkup));
+    assert(page.nextOffset === null || page.nextOffset > offset);
+    pages.push(page.text);
+    offset = page.nextOffset;
+  } while (offset !== null);
+  assert(pages.length > 1);
+  assert.equal(pages.join(''), originalMarkup);
+  await assert.rejects(() => readMarkupPage(largeMarkup, -1), /offset/u);
+  const treeMarkup = path.join(temporary, 'TreeTriggers');
+  await fs.writeFile(
+    treeMarkup,
+    '<TriggerData><Library Id="A1234567"><Root><Item Type="FunctionDef" Id="F"/></Root>' +
+      '<Element Type="FunctionDef" Id="F"><Identifier>Internal</Identifier>' +
+      '<FunctionCall Type="FunctionCall" Id="C"/></Element>' +
+      '<Element Type="FunctionCall" Id="C"><FunctionDef Type="FunctionDef" Id="F"/></Element>' +
+      '</Library></TriggerData>',
+  );
+  const tree = await openLargeMarkupTree(
+    treeMarkup,
+    'Library/Name/A1234567=Recovered Galaxy\nFunctionDef/Name/lib_A1234567_F=Source Name\n',
+  );
+  const [treeLibrary] = tree('root');
+  assert.equal(treeLibrary.label, 'Library: Recovered Galaxy');
+  const [treeFunction] = tree(treeLibrary.key);
+  assert.equal(treeFunction.label, 'Source Name (FunctionDef)');
+  const [identifier, call] = tree(treeFunction.key);
+  assert.equal(identifier.label, 'Identifier = Internal');
+  assert.equal(tree(call.key)[0].label, 'FunctionDef (Type=FunctionDef, Id=F)');
   const original = path.join(temporary, 'original.SC2Map');
   const customInstallation = path.join(temporary, 'CustomSC2');
   await fs.mkdir(customInstallation);

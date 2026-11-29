@@ -8,6 +8,7 @@ export interface Preferences {
   recoverAttributes: boolean;
   firstAttributeDefaults: boolean;
   fullGui: boolean;
+  allFunctionsGui: boolean;
   musicEnabled: boolean;
   musicVolume: number;
   backgroundOpacity: number;
@@ -18,6 +19,7 @@ export const preferenceDefaults: Preferences = {
   recoverAttributes: true,
   firstAttributeDefaults: false,
   fullGui: false,
+  allFunctionsGui: false,
   musicEnabled: false,
   musicVolume: 0.22,
   backgroundOpacity: 0.87,
@@ -31,6 +33,7 @@ export function validatePreferences(value: unknown): Preferences {
     'recoverAttributes',
     'firstAttributeDefaults',
     'fullGui',
+    'allFunctionsGui',
     'musicEnabled',
   ] as const)
     if (typeof data[key] !== 'boolean') throw Error('Invalid preference: ' + key);

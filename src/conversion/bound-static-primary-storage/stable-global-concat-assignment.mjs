@@ -5,27 +5,57 @@ const unwrap = (node) => {
   while (node?.kind === K.ParenthesizedExpression) node = node.expression;
   return node;
 };
-function stableAddress(node) {
-  node = unwrap(node);
+function isValueRead(program, node, types) {
+  if (node?.kind !== K.Identifier || program.getBinding(node).status !== 'BOUND') return false;
+  const declaration = program.declarationAt(node);
   return (
-    node?.kind === K.Identifier ||
-    (node?.kind === K.PropertyAccessExpression && stableAddress(node.expression))
+    [K.VariableDeclaration, K.ParameterDeclaration].includes(declaration?.kind) &&
+    types.has(declaration.type?.kind) &&
+    !declaration.isReference &&
+    Boolean(program.location(declaration)?.owner)
   );
 }
-function effectFreeValue(program, node) {
+
+const indexTypes = new Set([K.IntKeyword]);
+const scalarValueTypes = new Set([
+  K.StringKeyword,
+  K.TextKeyword,
+  K.IntKeyword,
+  K.FixedKeyword,
+  K.BoolKeyword,
+]);
+
+function stableAddress(program, node, allowIndexed) {
+  node = unwrap(node);
+  if (allowIndexed && node?.kind === K.ElementAccessExpression) {
+    const index = unwrap(node.argumentExpression);
+    return (
+      stableAddress(program, node.expression, allowIndexed) &&
+      ((index?.kind === K.NumericLiteral && /^\d+$/u.test(index.value)) ||
+        isValueRead(program, index, indexTypes))
+    );
+  }
+  return (
+    node?.kind === K.Identifier ||
+    (node?.kind === K.PropertyAccessExpression &&
+      stableAddress(program, node.expression, allowIndexed))
+  );
+}
+function effectFreeValue(program, node, allowValueReads) {
   node = unwrap(node);
   if ([K.StringLiteral, K.NumericLiteral, K.TrueKeyword, K.FalseKeyword].includes(node?.kind))
     return true;
+  if (allowValueReads && isValueRead(program, node, scalarValueTypes)) return true;
   if (node?.kind === K.PrefixUnaryExpression)
     return (
       [K.PlusToken, K.MinusToken, K.ExclamationToken, K.TildeToken].includes(node.operator?.kind) &&
-      effectFreeValue(program, node.operand)
+      effectFreeValue(program, node.operand, allowValueReads)
     );
   if (node?.kind === K.BinaryExpression)
     return (
       node.operatorToken?.kind === K.PlusToken &&
-      effectFreeValue(program, node.left) &&
-      effectFreeValue(program, node.right)
+      effectFreeValue(program, node.left, allowValueReads) &&
+      effectFreeValue(program, node.right, allowValueReads)
     );
   if (
     node?.kind === K.CallExpression &&
@@ -45,7 +75,7 @@ function effectFreeValue(program, node) {
       declaration.parameters.length === 1 &&
       declaration.parameters[0].type?.kind === K.IntKeyword &&
       !declaration.parameters[0].isReference &&
-      effectFreeValue(program, node.arguments[0])
+      effectFreeValue(program, node.arguments[0], allowValueReads)
     );
   }
   return false;
@@ -53,13 +83,17 @@ function effectFreeValue(program, node) {
 
 // A fixed global/record address and an effect-free RHS need no reference helper.
 // Array indexes and unknown calls stay on the existing conservative path.
-export function planStableGlobalConcatAssignment(program, statement) {
+export function planStableGlobalConcatAssignment(
+  program,
+  statement,
+  { allowIndexed = false } = {},
+) {
   const expression = statement?.kind === K.ExpressionStatement && statement.expression;
   if (
     expression?.kind !== K.BinaryExpression ||
     expression.operatorToken?.kind !== K.PlusEqualsToken ||
-    !stableAddress(expression.left) ||
-    !effectFreeValue(program, expression.right)
+    !stableAddress(program, expression.left, allowIndexed) ||
+    !effectFreeValue(program, expression.right, allowIndexed)
   )
     return;
   const storage = boundSourceStoragePath(program, expression.left, { mode: 'readwrite' });

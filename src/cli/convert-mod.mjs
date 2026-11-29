@@ -1,5 +1,9 @@
 import { composeGeneratedHeader } from '../conversion/exact-function-signatures/generated-header-composition.mjs';
 import { primaryLocalizedTable } from '../libraries/gui/primary-localized-table.mjs';
+import {
+  recoveredTriggerLabel,
+  recoveredTriggerLocales,
+} from '../libraries/gui/recovered-trigger-locales.mjs';
 /** Explicit-library archive worker: no synthetic MapScript or startup wrappers. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -13,11 +17,19 @@ import {
 import { openPinnedUserOracle } from '../verification/pinned-user-oracle.mjs';
 import { verifyComponentSource, openSc2Package } from './sc2-package.mjs';
 import { writePackageCandidate } from './package-candidate.mjs';
-import { mergeLibrary, mergeStringTable, assertNoNewRawGui } from './mod-document.mjs';
+import {
+  mergeLibrary,
+  mergeStringTable,
+  stringsForLibrary,
+  assertNoNewRawGui,
+} from './mod-document.mjs';
 import { auditNativeCustomScriptLayout } from '../verification/native-custom-script-layout.mjs';
 import { readConversionJob } from './job-input.mjs';
 import { assertPreparedLibraryRoots } from '../libraries/local-roots.mjs';
 import { xmlTree } from '../sdk/array-values/modules/triggers/shared/trigger-document/lossless-xml.js';
+import { recoverEmbeddedModGui } from './embedded-mod-gui.mjs';
+import { embeddedFolderStrings } from './embedded-galaxy-folders.mjs';
+import { mergeLocalization } from '../utilities/merge-localization.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = async (file) => JSON.parse(await fs.readFile(file, 'utf8'));
@@ -53,11 +65,12 @@ try {
     map &&
     config.entries.find((entry) => /^(?:Base\.SC2Data\/)?LibMap_h\.galaxy$/i.test(entry.path))
       ?.path;
-  const units = map
+  const runtimeUnits = map
     ? [{ libraryId: 'Map', body: 'MapScript.galaxy', header: mapHeader }]
     : prepared.libraryUnits;
   const documentKind = map ? 'map' : 'library';
   const mode = map ? 'snapshot-map' : 'mod-libraries';
+  const fullModGui = !map && row.guiRecoveryMode === 'full-gui';
   result.sourceKind = prepared.sourceKind;
   if (snapshot) {
     assert(
@@ -85,6 +98,21 @@ try {
     assert.equal(sha(bytes), entry.sha256, 'Extracted source changed: ' + name);
     return bytes.toString('utf8');
   };
+  const originalXml = await component('Triggers');
+  const originalMarkup = originalXml.trim() ? xmlTree(originalXml) : undefined;
+  if (originalMarkup?.tag === 'TriggerData') draft = { xml: originalXml, entries: config.entries };
+  const authoredLibraries = new Set(
+    originalMarkup?.children
+      .filter(
+        (node) => node.tag === 'Library' && node.children.some(({ tag }) => tag === 'Element'),
+      )
+      .map(({ attributes }) => attributes.Id?.toUpperCase()),
+  );
+  // Generated library pairs still establish Galaxy visibility when their GUI is missing.
+  // Send their sources through the complete graph instead of recovering them in isolation.
+  const units = fullModGui
+    ? runtimeUnits.filter(({ libraryId }) => authoredLibraries.has(libraryId.toUpperCase()))
+    : runtimeUnits;
   const dependencies = [];
   for (const input of prepared.dependencyInputs) {
     const library = {
@@ -99,7 +127,7 @@ try {
   for (const input of prepared.declarationInputs)
     declarations.push({ fileName: input.sourceLabel, text: await checked(input) });
   const owned = new Set(
-    units
+    runtimeUnits
       .flatMap((unit) => [unit.body, unit.header].filter(Boolean))
       .map((name) => name.toLowerCase()),
   );
@@ -112,33 +140,44 @@ try {
         text: await component(unit.header),
       })),
   );
-  const locales = [
-    ...new Set(
-      config.entries.flatMap(
-        (entry) =>
-          /^([^/]+\.SC2Data)\/LocalizedData\/(?:TriggerStrings|GameStrings)\.txt$/i.exec(
-            entry.path,
-          )?.[1] ?? [],
-      ),
-    ),
-  ].filter((name) => name.toLowerCase() !== 'base.sc2data');
+  const localePath = fullModGui
+    ? /^([a-z]{4}\.SC2Data)\//iu
+    : /^([^/]+\.SC2Data)\/LocalizedData\/(?:TriggerStrings|GameStrings)\.txt$/iu;
+  const folders = new Map();
+  for (const { path } of config.entries) {
+    const folder = localePath.exec(path)?.[1];
+    if (folder && folder.toLowerCase() !== 'base.sc2data')
+      folders.set(folder.toLowerCase(), folder);
+  }
+  const locales = [...folders.values()];
   if (!locales.length) locales.push('enUS.SC2Data');
   const tables = await Promise.all(
     locales.map(async (folder) => ({
-      locale: folder.slice(0, -8),
+      locale: folder.slice(0, 2).toLowerCase() + folder.slice(2, 4).toUpperCase(),
       folder,
       triggerStrings: await component(folder + '/LocalizedData/TriggerStrings.txt'),
       gameStrings: await component(folder + '/LocalizedData/GameStrings.txt'),
     })),
   );
-  const primary = primaryLocalizedTable(tables);
+  const authoredTables = tables.filter((table) => table.triggerStrings || table.gameStrings);
+  const primary = primaryLocalizedTable(authoredTables.length ? authoredTables : tables);
   result.primaryLocale = primary.locale;
-  const originalXml = await component('Triggers');
-  if (originalXml?.trim() && xmlTree(originalXml).tag === 'TriggerData')
-    draft = { xml: originalXml, entries: config.entries };
   let markup = originalXml;
   const options = new Map();
   const oracle = process.env.SC2_TRIGGER_BENCHMARK_ROOT ? await openPinnedUserOracle() : undefined;
+  const previewEmbedded =
+    fullModGui &&
+    (units.length !== runtimeUnits.length ||
+      config.entries.some(
+        (entry) => /\.galaxy$/i.test(entry.path) && !owned.has(entry.path.toLowerCase()),
+      ));
+  const dependencyWarnings = prepared.dependencyWarnings;
+  const incompleteDependencies =
+    dependencyWarnings?.includes?.length > 0 || dependencyWarnings?.packages?.length > 0;
+  if (incompleteDependencies) result.dependencyWarnings = dependencyWarnings;
+  // The packed copy must keep its runtime include graph. Recover independent
+  // editable functions separately when the user opts into embedded recovery.
+  const guiRecoveryMode = previewEmbedded ? 'preserve-source' : row.guiRecoveryMode;
   for (const [index, unit] of units.entries()) {
     progress('Recovering library ' + unit.libraryId, 25 + Math.floor((45 * index) / units.length));
     const input = {
@@ -154,7 +193,7 @@ try {
       ],
       strictSymbols: true,
       allowTransparentConditionFunctions: map,
-      guiRecoveryMode: row.guiRecoveryMode,
+      guiRecoveryMode,
       conversionContext: context,
       locale: primary.locale,
       triggerStrings: primary.triggerStrings,
@@ -191,7 +230,7 @@ try {
     if (
       markup &&
       (map ||
-        (row.guiRecoveryMode !== 'full-gui' &&
+        (guiRecoveryMode !== 'full-gui' &&
           xmlTree(markup).children.some(
             (node) => node.tag === 'Library' && node.attributes.Id === unit.libraryId,
           )))
@@ -235,9 +274,166 @@ try {
       recovered: true,
     });
   }
+  let packedGuiReport;
+  if (previewEmbedded) {
+    progress('Recovering editable functions from embedded Galaxy', 70);
+    const files = config.entries.filter((entry) => /\.galaxy$/i.test(entry.path));
+    const sourcePaths = new Set(files.map((entry) => entry.path.toLowerCase()));
+    const occupiedLibraries = new Set([
+      ...xmlTree(markup || '<TriggerData/>').children.flatMap(({ tag, attributes }) =>
+        tag === 'Library' && attributes.Id ? [attributes.Id.toUpperCase()] : [],
+      ),
+      ...files.flatMap(({ path: name }) => {
+        const match = /(?:^|\/)Lib([0-9a-f]{8})(?:_h)?\.galaxy$/iu.exec(name);
+        return match ? [match[1].toUpperCase()] : [];
+      }),
+    ]);
+    let libraryId;
+    for (let salt = 0; !libraryId || occupiedLibraries.has(libraryId); salt++) {
+      const seed = 'embedded-gui:' + row.originalSha256 + (salt ? ':' + salt : '');
+      libraryId = sha(seed).slice(0, 8).toUpperCase();
+    }
+    const sources = await Promise.all(
+      files.map(async ({ path: fileName }) => ({ fileName, text: await component(fileName) })),
+    );
+    const preview = await recoverEmbeddedModGui({
+      sources,
+      includeEvidence: prepared.includeEvidence,
+      runtimeRoots: runtimeUnits.map((unit) => [unit.body, unit.header].filter(Boolean)),
+      externalSources: external.filter((file) => !sourcePaths.has(file.fileName.toLowerCase())),
+      installedRuntime: snapshot
+        ? undefined
+        : { installation: config.installation, buildInfoSha256: prepared.cascBuildInfoSha256 },
+      localization: {
+        locale: primary.locale,
+        triggerStrings: primary.triggerStrings,
+        gameStrings: primary.gameStrings,
+        localizedStrings: tables,
+      },
+      declarations: external.filter(
+        (file) =>
+          !sourcePaths.has(file.fileName.toLowerCase()) &&
+          /(?:^|\/)triggerlibs\/natives\.galaxy$/i.test(file.fileName),
+      ),
+      dependencyLibraries: dependencies,
+      libraryId,
+      onExhaustiveProgress: (checked, total) =>
+        progress(`Checking remaining GUI functions (${checked}/${total})`, 74),
+      onWholeGroupProgress: (stage) => progress(stage, 74),
+      oracle,
+    });
+    const previewDirectory = path.join(row.job, 'EMBEDDED_GUI_PREVIEW');
+    await fs.mkdir(previewDirectory);
+    const reportPath = path.join(previewDirectory, 'PREVIEW_REPORT.json');
+    await save(reportPath, preview.report);
+    await fs.writeFile(
+      path.join(previewDirectory, 'GALAXY_WORKSPACE.json'),
+      JSON.stringify(preview.workspace),
+    );
+    if (preview.output) {
+      const strings = mergeStringTable(
+        preview.output.triggerStrings,
+        `Library/Name/${libraryId}=Recovered Galaxy\n`,
+      );
+      await fs.writeFile(path.join(previewDirectory, 'Triggers'), preview.output.triggerData);
+      await fs.writeFile(path.join(previewDirectory, 'TriggerStrings.txt'), strings);
+      if (preview.output.gameStrings)
+        await fs.writeFile(
+          path.join(previewDirectory, 'GameStrings.txt'),
+          preview.output.gameStrings,
+        );
+      const libraryName = 'Lib' + libraryId;
+      await Promise.all([
+        fs.writeFile(
+          path.join(previewDirectory, libraryName + '.galaxy'),
+          preview.forwardGalaxy.script,
+        ),
+        fs.writeFile(
+          path.join(previewDirectory, libraryName + '_h.galaxy'),
+          preview.forwardGalaxy.header,
+        ),
+      ]);
+
+      const approvedNative = new Set(
+        preview.report.verifiedNativeDescriptions.map(({ definition }) =>
+          [definition.library, definition.type, definition.id].join(':'),
+        ),
+      );
+      const combined = mergeLibrary(markup, preview.output.triggerData, libraryId);
+      assertNoNewRawGui(markup, combined, approvedNative);
+      markup = combined;
+      const triggerStrings = stringsForLibrary(preview.output.triggerStrings, libraryId);
+      const gameStrings = stringsForLibrary(preview.output.gameStrings, libraryId);
+      const translated = new Map(
+        preview.output.localizedStrings?.map((table) => [table.locale, table]),
+      );
+      for (const table of tables) {
+        const localized = translated.get(table.locale);
+        const names =
+          table === primary
+            ? triggerStrings
+            : mergeStringTable(
+                triggerStrings,
+                stringsForLibrary(localized?.triggerStrings, libraryId),
+              );
+        const label = recoveredTriggerLabel('Recovered Galaxy', table.locale);
+        const folderNames = embeddedFolderStrings(libraryId, preview.report.folders, table.locale);
+        const addition = mergeStringTable(
+          names,
+          `Library/Name/${libraryId}=${label}\n${folderNames}`,
+        );
+        table.triggerStrings = mergeLocalization(
+          Buffer.from(table.triggerStrings),
+          addition,
+        ).bytes.toString('utf8');
+        table.gameStrings = mergeLocalization(
+          Buffer.from(table.gameStrings),
+          mergeStringTable(gameStrings, stringsForLibrary(localized?.gameStrings, libraryId)),
+        ).bytes.toString('utf8');
+      }
+      packedGuiReport = { path: reportPath, report: preview.report };
+    }
+    result.embeddedGui = {
+      status: preview.report.status,
+      recoveredFunctions: preview.report.recovered.length,
+      recoveredGlobals: preview.report.recoveredGlobals.length,
+      importedFunctions: preview.report.importedFunctions.length,
+      functions: preview.report.functionCount,
+      globals: preview.report.globalCount,
+      files: preview.workspace.files.length,
+      embeddedInMod: false,
+    };
+  }
+  if (fullModGui && markup !== originalXml) {
+    const present = new Set(tables.map(({ locale }) => locale));
+    const fallback =
+      primaryLocalizedTable(tables.filter((table) => table.triggerStrings)).triggerStrings ?? '';
+    for (const locale of recoveredTriggerLocales) {
+      if (present.has(locale)) continue;
+      const label = recoveredTriggerLabel('Recovered Galaxy', locale);
+      const recovered = packedGuiReport?.report;
+      const names = recovered
+        ? `Library/Name/${recovered.libraryId}=${label}\n` +
+          embeddedFolderStrings(recovered.libraryId, recovered.folders, locale)
+        : '';
+      tables.push({
+        locale,
+        folder: locale + '.SC2Data',
+        triggerStrings: mergeStringTable(fallback, names),
+        gameStrings: '',
+      });
+    }
+    for (const table of tables)
+      table.triggerStrings = mergeLocalization(
+        Buffer.from(table.triggerStrings),
+        fallback,
+      ).bytes.toString('utf8');
+    if (result.embeddedGui) result.embeddedGui.locales = tables.map(({ locale }) => locale);
+  }
   const directory = path.join(row.job, mode);
   await fs.mkdir(directory);
-  const changes = new Map([['Triggers', Buffer.from(markup)]]);
+  const changes = new Map();
+  if (markup !== originalXml) changes.set('Triggers', Buffer.from(markup));
   for (const table of tables)
     for (const [field, name] of [
       ['triggerStrings', 'TriggerStrings.txt'],
@@ -246,11 +442,11 @@ try {
       const file = table.folder + '/LocalizedData/' + name;
       if (table[field] !== (await component(file))) changes.set(file, Buffer.from(table[field]));
     }
-  progress('Packing recovered package', 72);
+  progress('Packing recovered package', previewEmbedded ? 80 : 72);
   const packed = await writePackageCandidate(row, directory, changes, config.entries);
   result.packedCandidate = packed.candidate;
   const reader = await openSc2Package(packed.candidate);
-  let allMatched = !!oracle;
+  let allMatched = !!oracle && units.length > 0;
   let layoutQualified = false;
   try {
     const text = async (name) => {
@@ -270,7 +466,8 @@ try {
     for (const [index, unit] of units.entries()) {
       progress(
         'Verifying packed library ' + unit.libraryId,
-        80 + Math.floor((15 * index) / units.length),
+        (previewEmbedded ? 84 : 80) +
+          Math.floor(((previewEmbedded ? 11 : 15) * index) / units.length),
       );
       const forward = await convertTriggersToGalaxy(actualMarkup, {
         ...options.get(unit.libraryId),
@@ -309,11 +506,15 @@ try {
       await save(path.join(directory, unit.libraryId + '-STRICT_BENCHMARK.json'), proof);
       result.libraries[index].benchmarkPassed = passed;
     }
-    const layout = auditNativeCustomScriptLayout(actualMarkup);
+    const layout = auditNativeCustomScriptLayout(actualMarkup || '<TriggerData/>');
     await save(path.join(directory, 'NATIVE_GUI_LAYOUT.json'), layout);
     layoutQualified = !layout.requiresNativeEvidence;
   } finally {
     reader.dispose();
+  }
+  if (packedGuiReport) {
+    result.embeddedGui.embeddedInMod = true;
+    await save(packedGuiReport.path, { ...packedGuiReport.report, embeddedInMod: true });
   }
   if (oracle) await oracle.verify();
   // Mods retain original attributes and runtime files. Missing attribute recovery
@@ -352,14 +553,26 @@ try {
   result.variants.push({
     mode,
     status:
-      !snapshot && allMatched && layoutQualified && !attributeQueries
+      !snapshot &&
+      allMatched &&
+      layoutQualified &&
+      !attributeQueries &&
+      !previewEmbedded &&
+      !incompleteDependencies
         ? 'PASS_OFFLINE_EDITOR_PENDING'
         : 'REVIEW_REQUIRED_EDITOR_PENDING',
     reviewReasons: [
       snapshot && 'PUBLIC_SNAPSHOT_EDITOR_VERSION_UNKNOWN',
       !oracle && 'STRICT_BENCHMARK_NOT_ENABLED',
-      oracle && !allMatched && 'STRICT_BENCHMARK_MISMATCH',
+      oracle &&
+        !allMatched &&
+        (units.length ? 'STRICT_BENCHMARK_MISMATCH' : 'NO_RUNTIME_GUI_LIBRARY_TO_COMPARE'),
       !layoutQualified && 'GUI_TEXT_LAYOUT_REQUIRES_EDITOR',
+      previewEmbedded &&
+        (result.embeddedGui?.embeddedInMod
+          ? 'EMBEDDED_GUI_EDITOR_VALIDATION_PENDING'
+          : 'EMBEDDED_GUI_NOT_PACKED'),
+      incompleteDependencies && 'INCOMPLETE_DEPENDENCY_CLOSURE',
       attributeQueries &&
         (map
           ? 'SNAPSHOT_ATTRIBUTE_RECOVERY_NOT_QUALIFIED'

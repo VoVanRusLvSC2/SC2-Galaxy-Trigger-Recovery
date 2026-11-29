@@ -46,9 +46,11 @@ declaration conflict can include `DECLARATION_DIFF.json` with the first change.
 
 ## Settings
 
-The restoration section comes first: Automatic, attribute recovery (on by
-default), and optional full GUI recovery of authored/embedded Galaxy (off by
-default). Settings never starts generation. Installation, output, benchmark,
+The restoration section starts with Automatic and attribute recovery. Enable
+**Recover Galaxy as editable GUI elements** to rebuild supported editable
+functions and triggers from Galaxy, including packages with no `Triggers`.
+Recovered mod libraries group the results by source file and localize their
+folder labels. Settings never starts generation. Installation, output, benchmark,
 format adapter and exact attribute-header index are under Advanced settings.
 Disabling attributes preserves existing Attributes and skips reconstruction;
 it does not suppress verification or turn missing evidence into PASS.

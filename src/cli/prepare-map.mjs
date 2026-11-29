@@ -250,22 +250,29 @@ export async function prepareMap({
     const { readTriggerDependencies, readTriggerDeclarations } = await loadTriggerWorkspace();
     const beforeBuild = await session.installationStamp();
     blizzardLibraries?.confirmBuild(beforeBuild);
-    const context = await session.open(
-      { schemaVersion: 1, target: original },
-      { allowUnresolved: documentKind === 'map' },
-    );
-    await verifyPublishedBindings(sources, context.layers, bindings);
-    const primary = context.layers.at(-1);
     const libraryUnits =
       documentKind === 'mod' ? modLibraryUnits(entries.map((entry) => entry.path)) : [];
+    const embeddedOnly =
+      documentKind === 'mod' && !libraryUnits.length && guiRecoveryMode === 'full-gui';
+    const embeddedPaths = embeddedOnly
+      ? entries.filter((entry) => /\.galaxy$/iu.test(entry.path)).map(({ path }) => path)
+      : [];
     assert(
-      documentKind === 'map' || libraryUnits.length,
-      'No generated Galaxy library body/header pairs found in this mod',
+      documentKind === 'map' || libraryUnits.length || embeddedPaths.length,
+      embeddedOnly
+        ? 'No Galaxy source files found in this mod'
+        : 'No generated Galaxy library body/header pairs found in this mod',
     );
+    const allowUnresolved = documentKind === 'map' || embeddedOnly;
+    const context = await session.open({ schemaVersion: 1, target: original }, { allowUnresolved });
+    await verifyPublishedBindings(sources, context.layers, bindings);
+    const primary = context.layers.at(-1);
     const primaryPaths =
       documentKind === 'map'
         ? ['MapScript.galaxy']
-        : libraryUnits.flatMap((unit) => [unit.body, unit.header]);
+        : embeddedOnly
+          ? embeddedPaths
+          : libraryUnits.flatMap((unit) => [unit.body, unit.header]);
     const primarySources = await Promise.all(
       primaryPaths.map(async (fileName) => {
         const bytes = Buffer.from(
@@ -279,7 +286,7 @@ export async function prepareMap({
         ? primarySources[0].bytes
         : Buffer.from(primarySources.map((source) => source.text).join('\n'));
     const objects = deferred.get('objects');
-    if (objects && primarySources[0].text.includes('DoodadFromId'))
+    if (objects && primarySources.some((source) => source.text.includes('DoodadFromId')))
       await writeDeferredComponent(
         objects.path,
         await session.readPrimary(context, primary.id, objects.path, 256 * 1024 ** 2),
@@ -401,7 +408,7 @@ export async function prepareMap({
           found = await context.locate(candidate);
           if (found) break;
         }
-        if (!found && documentKind === 'map') {
+        if (!found && allowUnresolved) {
           const owner = /^Lib([a-z0-9]+)(?:_h)?$/iu.exec(path.posix.basename(name))?.[1];
           const symbols = owner
             ? [

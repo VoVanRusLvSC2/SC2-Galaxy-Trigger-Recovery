@@ -21,6 +21,7 @@ export function createSettingsView(
       recoverAttributes: el<HTMLInputElement>('recoverAttributes').checked,
       firstAttributeDefaults: el<HTMLInputElement>('firstAttributeDefaults').checked,
       fullGui: el<HTMLInputElement>('fullGui').checked,
+      allFunctionsGui: el<HTMLInputElement>('allFunctionsGui').checked,
       musicEnabled: el<HTMLInputElement>('musicEnabled').checked,
       musicVolume: Number(el<HTMLInputElement>('musicVolume').value),
       backgroundOpacity: Number(el<HTMLInputElement>('backgroundOpacity').value),
@@ -141,11 +142,16 @@ export function createSettingsView(
     'recoverAttributes',
     'firstAttributeDefaults',
     'fullGui',
+    'allFunctionsGui',
     'musicEnabled',
     'musicVolume',
     'backgroundOpacity',
   ])
     el(key).addEventListener('input', () => {
+      if (key === 'fullGui' && el<HTMLInputElement>(key).checked)
+        el<HTMLInputElement>('allFunctionsGui').checked = false;
+      if (key === 'allFunctionsGui' && el<HTMLInputElement>(key).checked)
+        el<HTMLInputElement>('fullGui').checked = false;
       persist();
       if (key === 'musicEnabled') void playback();
     });
@@ -186,6 +192,7 @@ export function createSettingsView(
         'recoverAttributes',
         'firstAttributeDefaults',
         'fullGui',
+        'allFunctionsGui',
         'musicEnabled',
       ] as const)
         el<HTMLInputElement>(key).checked = preferences[key];

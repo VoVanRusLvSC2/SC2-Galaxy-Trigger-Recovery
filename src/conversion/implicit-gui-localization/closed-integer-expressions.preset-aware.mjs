@@ -19,7 +19,11 @@ function literal(n) {
   const value = BigInt(/^0[0-7]+$/u.test(s) ? '0o' + s.slice(1) : s);
   return inRange(value) ? { value, operations: 0 } : undefined;
 }
-export function lowerClosedIntegerExpressions(source, document, { libraries = [] } = {}) {
+export function lowerClosedIntegerExpressions(
+  source,
+  document,
+  { libraries = [], allowIntegerDivision = false } = {},
+) {
   const ast = document
     ? document.input(source)
     : new Parser().parseFile('integer-input.galaxy', source);
@@ -74,6 +78,9 @@ export function lowerClosedIntegerExpressions(source, document, { libraries = []
             break;
           case K.AsteriskToken:
             value = a.value * b.value;
+            break;
+          case K.SlashToken:
+            if (allowIntegerDivision && b.value !== 0n) value = a.value / b.value;
             break;
           case K.CaretToken:
             value = a.value ^ b.value;
@@ -141,9 +148,20 @@ export function lowerClosedIntegerExpressions(source, document, { libraries = []
       changed: edits.length > 0,
       edits,
       protectedPresetExpressions: protectedPresets.evidence,
-      operators: ['+', '-', '*', '^', '&', '|', 'unary +', 'unary -', '~'],
+      operators: [
+        '+',
+        '-',
+        '*',
+        ...(allowIntegerDivision ? ['/'] : []),
+        '^',
+        '&',
+        '|',
+        'unary +',
+        'unary -',
+        '~',
+      ],
       everyIntermediateInSignedInt32: true,
-      noIdentifiersCallsDivisionRemaindersOrShifts: true,
+      noIdentifiersCallsDivisionRemaindersOrShifts: !allowIntegerDivision,
       tokenBoundariesPreservedByParentheses: true,
       persistentCache: false,
       originalArchiveChanged: false,

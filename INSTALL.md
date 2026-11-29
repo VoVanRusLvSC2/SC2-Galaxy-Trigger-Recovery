@@ -26,8 +26,10 @@ you want to open. The local interface opens in your default browser. Use the
 **X** button in the interface to stop the local server. [GUI guide](gui/README.md)
 
 Choose a `.SC2Map` or `.SC2Mod` archive or component folder, then select
-**GENERATE TRIGGERS**. The app detects the game installation and strict benchmark
-automatically and suggests a new output folder beside the map.
+**GENERATE TRIGGERS**. For a package containing Galaxy with missing GUI, enable
+**Settings → Recover Galaxy as editable GUI elements** before generating. The app
+detects its recovery metadata and strict benchmark and suggests a new output
+folder beside the package. **Libraries** accepts local custom dependencies.
 Original maps are read-only. Recovery runs once in the background and writes
 progress, a candidate map and evidence under the chosen output directory.
 Installed-SC2 prepares standard libraries when the browser interface starts.

@@ -3,6 +3,8 @@
 export interface HierarchyNode {
   label: string;
   children: () => HierarchyNode[];
+  loadChildren?: () => Promise<HierarchyNode[]>;
+  open?: () => void;
 }
 const leaf = (label: string): HierarchyNode => ({ label, children: () => [] });
 const attr = (node: Element, name: string) => node.getAttribute(name)?.trim() ?? '';
@@ -10,7 +12,16 @@ const key = (library: string, type: string, id: string) => JSON.stringify([libra
 const direct = (node: Element, tag: string) => [...node.children].find((n) => n.tagName === tag);
 const excluded = new Set(['FunctionDef', 'ParameterDef', 'Preset', 'SubFunctionType', 'ValueType']);
 
-export function buildHierarchy(xml: Document): HierarchyNode {
+export function hierarchyNames(strings: string) {
+  const names = new Map<string, string>();
+  for (const line of strings.replace(/^\uFEFF/u, '').split(/\r?\n/u)) {
+    const match = /^([^/]+)\/Name\/(?:lib_([^_]+)_)?([^=]+)=(.+)$/u.exec(line);
+    if (match) names.set(key(match[2] ?? '', match[1]!, match[3]!), match[4]!);
+  }
+  return names;
+}
+
+export function buildHierarchy(xml: Document, names = new Map<string, string>()): HierarchyNode {
   if (xml.querySelector('parsererror')) throw Error('Invalid XML; inspect the markup panel.');
   const definitions = new Map<string, Element>();
   for (const node of xml.querySelectorAll('Element[Type][Id]')) {
@@ -24,13 +35,17 @@ export function buildHierarchy(xml: Document): HierarchyNode {
       library = attr(node, 'Library');
     const targetScope = library || scope;
     const targetKey = key(targetScope, type, id);
+    const target = definitions.get(targetKey);
+    const name =
+      names.get(targetKey) || (target && direct(target, 'Identifier')?.textContent?.trim());
     return {
-      label: `${node.tagName}${type ? ' -> ' + type : ''}${id ? ' : ' + id : ''}${library ? ' [' + library + ']' : ''}`,
+      label: name
+        ? `${name} (${type})`
+        : `${node.tagName}${type ? ' -> ' + type : ''}${id ? ' : ' + id : ''}${library ? ' [' + library + ']' : ''}`,
       children: () => {
         if (!type || !id) return [];
         if (ancestors.has(targetKey))
           return [leaf(`[Loop] ${type}:${id}${targetScope ? ' [' + targetScope + ']' : ''}`)];
-        const target = definitions.get(targetKey);
         if (!target)
           return [
             leaf(`[Missing reference] ${type}:${id}${targetScope ? ' [' + targetScope + ']' : ''}`),
@@ -59,19 +74,28 @@ export function buildHierarchy(xml: Document): HierarchyNode {
           .map((n) => reference(n, scope, new Set()))
       : [leaf('No <Root> node found')];
   }
+  const libraries = [...xml.querySelectorAll('Library')];
   return {
     label: 'TriggerData',
     children: () => [
-      ...items(xml.documentElement, ''),
-      ...[...xml.querySelectorAll('Library')].map((library) => ({
-        label: 'Library' + (attr(library, 'Id') ? ': ' + attr(library, 'Id') : ''),
-        children: () => items(library, attr(library, 'Id')),
-      })),
+      ...(libraries.length && !direct(xml.documentElement, 'Root')
+        ? []
+        : items(xml.documentElement, '')),
+      ...libraries.map((library) => {
+        const id = attr(library, 'Id');
+        const name = names.get(key('', 'Library', id)) ?? id;
+        return { label: name ? 'Library: ' + name : 'Library', children: () => items(library, id) };
+      }),
     ],
   };
 }
 
-export function renderHierarchy(container: HTMLElement, model: HierarchyNode, count: HTMLElement) {
+export function renderHierarchy(
+  container: HTMLElement,
+  model: HierarchyNode,
+  count: HTMLElement,
+  onError?: (error: unknown) => void,
+) {
   container.replaceChildren();
   container.setAttribute('role', 'tree');
   let displayed = 0;
@@ -85,11 +109,27 @@ export function renderHierarchy(container: HTMLElement, model: HierarchyNode, co
     row.title = node.label;
     row.tabIndex = -1;
     item.append(row);
-    const children = node.children();
-    if (children.length) item.setAttribute('aria-expanded', 'false');
+    let children = node.loadChildren ? undefined : node.children();
+    if (children?.length || node.loadChildren) item.setAttribute('aria-expanded', 'false');
     let group: HTMLUListElement | undefined;
-    const expand = () => {
-      if (!children.length) {
+    let loading = false;
+    const expand = async () => {
+      if (loading) return;
+      if (!children && node.loadChildren) {
+        loading = true;
+        item.setAttribute('aria-busy', 'true');
+        try {
+          children = await node.loadChildren();
+          if (!item.isConnected) return;
+        } catch (error) {
+          onError?.(error);
+          return;
+        } finally {
+          item.removeAttribute('aria-busy');
+          loading = false;
+        }
+      }
+      if (!children?.length) {
         item.removeAttribute('aria-expanded');
         return;
       }
@@ -104,7 +144,8 @@ export function renderHierarchy(container: HTMLElement, model: HierarchyNode, co
     };
     row.onclick = () => {
       select(row);
-      expand();
+      void expand();
+      node.open?.();
     };
     row.onkeydown = (event) => {
       const rows = [...container.querySelectorAll<HTMLButtonElement>('.tree-row')].filter(
@@ -117,10 +158,10 @@ export function renderHierarchy(container: HTMLElement, model: HierarchyNode, co
       else if (event.key === 'Home') next = rows[0];
       else if (event.key === 'End') next = rows.at(-1);
       else if (event.key === 'ArrowRight') {
-        if (item.getAttribute('aria-expanded') !== 'true') expand();
+        if (item.getAttribute('aria-expanded') !== 'true') void expand();
         else next = group?.querySelector<HTMLButtonElement>('.tree-row') ?? undefined;
       } else if (event.key === 'ArrowLeft') {
-        if (item.getAttribute('aria-expanded') === 'true') expand();
+        if (item.getAttribute('aria-expanded') === 'true') void expand();
         else
           next =
             item.parentElement
@@ -135,7 +176,7 @@ export function renderHierarchy(container: HTMLElement, model: HierarchyNode, co
     };
     displayed++;
     count.textContent = `Nodes: ${displayed.toLocaleString()} loaded`;
-    if (level === 1) expand();
+    if (level === 1) void expand();
     return item;
   }
   function select(row: HTMLButtonElement) {

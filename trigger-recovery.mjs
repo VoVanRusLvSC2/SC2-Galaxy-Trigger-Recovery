@@ -16,6 +16,7 @@ Usage:
   trigger-recovery download-resources <new-directory>
 
 Optional: --mpq <mpqcli.exe>, --benchmark <pinned-distribution>, --full-gui
+For mods: --all-functions-gui creates an editable Custom Script catalog with exact Galaxy evidence.
 Additional local dependency locations: --library <SC2-package-or-folder> (repeatable).
 Use --download-resources <new-directory> on recover to download the snapshot first.
 For recover/prepare: --attribute-index <verified-header-index.json>, --no-attribute-recovery
@@ -42,6 +43,7 @@ export async function runTriggerRecovery(args, { retainedLibraries, publishTrigg
         library: { type: 'string', multiple: true },
         'attribute-index': { type: 'string' },
         'full-gui': { type: 'boolean' },
+        'all-functions-gui': { type: 'boolean' },
         'repair-galaxy-copy': { type: 'boolean' },
         'no-attribute-recovery': { type: 'boolean' },
         'first-attribute-defaults': { type: 'boolean' },
@@ -68,6 +70,13 @@ export async function runTriggerRecovery(args, { retainedLibraries, publishTrigg
       input &&
       positionals.length === 2
     ) {
+      if (
+        values['all-functions-gui'] &&
+        (command === 'run' || !/\.sc2mod$/iu.test(input) || values['full-gui'])
+      )
+        throw Error(
+          'Use --all-functions-gui on recover/prepare with a .SC2Mod and without --full-gui',
+        );
       if (command === 'run' && values.library?.length)
         throw Error(
           'Set library roots during recover/prepare; prepared runs cannot change dependency sources',
@@ -140,7 +149,11 @@ export async function runTriggerRecovery(args, { retainedLibraries, publishTrigg
           resourceSnapshot: values.resources,
           output: values.out,
           mpq: values.mpq ?? path.join(import.meta.dirname, '.runtime/tools/mpqcli.exe'),
-          guiRecoveryMode: values['full-gui'] ? 'full-gui' : 'preserve-source',
+          guiRecoveryMode: values['all-functions-gui']
+            ? 'all-functions-gui'
+            : values['full-gui']
+              ? 'full-gui'
+              : 'preserve-source',
           attributeIndex: values['attribute-index'],
           recoverAttributes: !values['no-attribute-recovery'],
           firstAttributeDefaults: values['first-attribute-defaults'] === true,
@@ -195,9 +208,11 @@ export async function runTriggerRecovery(args, { retainedLibraries, publishTrigg
             [
               path.join(
                 import.meta.dirname,
-                job.documentKind === 'mod' || config.resourceSnapshot
-                  ? 'src/cli/convert-mod.mjs'
-                  : 'src/cli/convert.mjs',
+                job.guiRecoveryMode === 'all-functions-gui'
+                  ? 'src/cli/convert-full-galaxy-gui.mjs'
+                  : job.documentKind === 'mod' || config.resourceSnapshot
+                    ? 'src/cli/convert-mod.mjs'
+                    : 'src/cli/convert.mjs',
               ),
               jobFile,
             ],

@@ -1,5 +1,9 @@
 import { verifyArchiveStorageSourceComponents } from '../native-expression-identity/owned-trigger-storage-preparation.archive-bound.gui-payload.mjs';
-import { mergeLocalization } from '../../utilities/merge-localization.mjs';
+import { localizationTable, mergeLocalization } from '../../utilities/merge-localization.mjs';
+import {
+  recoveredTriggerLabel,
+  recoveredTriggerLocales,
+} from '../../libraries/gui/recovered-trigger-locales.mjs';
 import { restoreQualifiedAttributeGui } from '../../utilities/qualified-attribute-gui.mjs';
 import { customAiComponentPlan } from '../../libraries/custom-ai/custom-ai-component-plan.mjs';
 import { ensureEmptyMapCategory } from '../../recovery/repairs/empty-map-category.mjs';
@@ -392,6 +396,31 @@ export async function components(
               : 'No original Attributes; recovered definitions remain diagnostic; no invented defaults',
         };
       await add('Triggers', xml);
+      if (conversionReport.allTriggerLocales) {
+        const defaultName =
+          (conversionReport.locale ?? 'enUS') + '.SC2Data/LocalizedData/TriggerStrings.txt';
+        const fallback = strings.get(defaultName) ?? strings.get(primary);
+        const generated = localizationTable(fallback?.bytes.toString('utf8') ?? '');
+        const originalNames = localizationTable(fallback?.original.toString('utf8') ?? '');
+        const categories = [...generated].filter(
+          ([key]) => key.startsWith('Category/Name/') && !originalNames.has(key),
+        );
+        const triggerLocales = new Set(recoveredTriggerLocales);
+        for (const name of strings.keys())
+          if (name.endsWith('/TriggerStrings.txt')) triggerLocales.add(name.slice(0, 4));
+        for (const locale of triggerLocales) {
+          const name = locale + '.SC2Data/LocalizedData/TriggerStrings.txt';
+          const current = strings.get(name);
+          const original = current?.original ?? (await oldBytes(name));
+          const values = localizationTable((current?.bytes ?? original).toString('utf8'));
+          for (const [key, value] of generated) if (!values.has(key)) values.set(key, value);
+          for (const [key, label] of categories)
+            if (values.get(key) === label) values.set(key, recoveredTriggerLabel(label, locale));
+          const recovered = [...values].map(([key, value]) => `${key}=${value}`).join('\n');
+          const completed = merge(original, recovered);
+          strings.set(name, { original, bytes: completed.bytes });
+        }
+      }
       for (const [name, { original, bytes }] of strings)
         if (!original.equals(bytes)) await add(name, bytes);
       let recoveredCustomAi;
@@ -534,6 +563,40 @@ export async function components(
             list =
               list.slice(0, current.closeStart) +
               '    <DataComponent Type="attr">Attributes</DataComponent>\n' +
+              list.slice(current.closeStart);
+            xmlTree(list);
+            const present = manifest.components.findIndex(
+              (c) => c.path === 'ComponentList.SC2Components',
+            );
+            if (present >= 0) manifest.components.splice(present, 1);
+            await add('ComponentList.SC2Components', list);
+          }
+        }
+        if (conversionReport.allTriggerLocales) {
+          const current = xmlTree(list);
+          const textComponents = current.children.filter(
+            (node) => node.tag === 'DataComponent' && node.attributes.Type === 'text',
+          );
+          const registered = new Set(
+            textComponents.map(({ attributes }) => attributes.Locale?.toLowerCase()),
+          );
+          const gameText = textComponents.some(
+            (node) => list.slice(node.openEnd, node.closeStart).trim() === 'GameText',
+          );
+          const newLocales = recoveredTriggerLocales.filter(
+            (locale) =>
+              !registered.has(locale.toLowerCase()) &&
+              strings.get(locale + '.SC2Data/LocalizedData/TriggerStrings.txt')?.bytes.length,
+          );
+          if (gameText && newLocales.length) {
+            list =
+              list.slice(0, current.closeStart) +
+              newLocales
+                .map(
+                  (locale) =>
+                    `    <DataComponent Type="text" Locale="${locale}">GameText</DataComponent>\n`,
+                )
+                .join('') +
               list.slice(current.closeStart);
             xmlTree(list);
             const present = manifest.components.findIndex(

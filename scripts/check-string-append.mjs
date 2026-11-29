@@ -3,6 +3,7 @@ import { createVerifiedConversionProgram } from '../src/conversion/exact-functio
 import { planStableGlobalConcatAssignment } from '../src/conversion/bound-static-primary-storage/stable-global-concat-assignment.mjs';
 import {
   privateFrameConcatAssignmentRecipe,
+  withBoundConcatProofs,
   withBoundSourceCallReturns,
 } from '../src/conversion/bound-static-primary-storage/bound-source-access.concat.mjs';
 import {
@@ -78,6 +79,20 @@ const bridged = plans(
   (p, n) => withBoundSourceCallReturns(p, () => privateFrameConcatAssignmentRecipe(n)),
 );
 assert(bridged.every(Boolean));
+const indexedFunction = 'void AppendIndexed(int slot) { gv_text[slot] += "more"; }';
+for (const prefix of ['string[2] gv_text;\n', 'const int prior = 18;\nstring[2] gv_text;\n']) {
+  const recorded = new Map();
+  const verified = withBoundConcatProofs(recorded, () =>
+    plans(prefix + indexedFunction, (program, node) =>
+      withBoundSourceCallReturns(program, () => privateFrameConcatAssignmentRecipe(node)),
+    ),
+  );
+  assert(verified.every(Boolean));
+  const [proof] = recorded.values();
+  assert.equal(recorded.size, 1);
+  assert.equal(proof.owner, 'AppendIndexed');
+  assert.equal(indexedFunction.slice(proof.start, proof.end), 'gv_text[slot] += "more"');
+}
 console.log(
   JSON.stringify({
     stableGlobalAppends: positives.length,

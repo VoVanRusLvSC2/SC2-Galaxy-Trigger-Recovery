@@ -1746,6 +1746,7 @@ export async function convertMapJob(
         await save(path.join(conversion, 'report.json'), {
           locale,
           command: 'roundtrip',
+          ...(guiRecoveryMode === 'full-gui' && { allTriggerLocales: true }),
           files: [
             ...(out.customAi && !dependencyAiPolicy.omitRecoveredMapAi ? ['CustomAI'] : []),
             ...aiFiles.map((f) => 'roundtrip/' + f.fileName),

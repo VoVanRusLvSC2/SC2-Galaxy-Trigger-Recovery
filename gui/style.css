@@ -297,6 +297,14 @@ progress::-webkit-progress-value {
 .panel-header h2 {
   white-space: nowrap;
 }
+#markupPages:not([hidden]) {
+  display: inline-flex;
+  gap: 4px;
+}
+#markupPages button {
+  min-width: 28px;
+  padding-inline: 5px;
+}
 .panel-header button {
   min-height: 32px;
   padding: 0 16px;
@@ -451,6 +459,10 @@ small {
 }
 .check input {
   width: auto;
+}
+#allFunctionsOption[hidden],
+#allFunctionsHelp[hidden] {
+  display: none;
 }
 .recovery-section {
   padding: 12px;
@@ -857,19 +869,81 @@ summary {
   width: min(980px, 94vw);
   height: min(1040px, 88dvh);
 }
-#hierarchy {
+#treePanels {
   height: calc(100% - 100px);
+  min-height: 0;
+}
+#treeDialog.workspace {
+  width: min(1360px, 94vw);
+}
+#treeDialog.workspace #treePanels {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+}
+#treeModes:not([hidden]) {
+  display: flex;
+  gap: 8px;
+  margin-block: 8px;
+}
+#treeModes button[aria-pressed='true'] {
+  border-color: #70daa9;
+}
+#treeModes:not([hidden]) ~ #treePanels {
+  height: calc(100% - 148px);
+}
+#workspaceToolbar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+#workspaceToolbar input {
+  flex: 1;
+  min-width: 0;
+}
+#workspaceDetails {
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid #285f4b;
+}
+#workspaceCode {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 180px;
+  height: 50%;
+  resize: vertical;
+  padding: 10px;
+  font:
+    13px Consolas,
+    monospace;
+}
+#workspaceCode[hidden] {
+  display: none;
+}
+#workspaceReferences {
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+#workspaceReferences button {
+  white-space: normal;
+  text-align: left;
+}
+#hierarchy,
+#galaxyHierarchy {
+  height: 100%;
   min-height: 200px;
   overflow: auto;
   border: 1px solid #285f4b;
   padding: 8px;
 }
-#hierarchy ul {
+:is(#hierarchy, #galaxyHierarchy) ul {
   list-style: none;
   margin: 0;
   padding-left: 22px;
 }
-#hierarchy > ul {
+:is(#hierarchy, #galaxyHierarchy) > ul {
   padding-left: 0;
 }
 .tree-row {

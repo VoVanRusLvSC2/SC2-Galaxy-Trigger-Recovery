@@ -49,6 +49,10 @@
         <section class="editor-panel">
           <div class="panel-header">
             <h2>Trigger Markup</h2>
+            <span id="markupPages" hidden>
+              <button id="markupPrevious" type="button" aria-label="Previous markup page">‹</button>
+              <button id="markupNext" type="button" aria-label="Next markup page">›</button>
+            </span>
             <span id="markupMetric" class="metric" aria-live="polite">0 lines</span
             ><button id="searchMarkup">SEARCH</button>
           </div>
@@ -164,11 +168,17 @@
             >
             <small>Available with installed StarCraft II metadata.</small>
             <label class="check"
-              ><input type="checkbox" id="fullGui" />Recover embedded Galaxy libraries in GUI</label
+              ><input type="checkbox" id="fullGui" />Recover Galaxy as editable GUI elements</label
             ><small
-              >Off by default: authored script and generated includes stay original. Enable full GUI
-              recovery to reconstruct supported functions and variables. Existing source GUI is
-              retained.</small
+              >Convert supported functions, variables and trigger actions into Editor blocks. For
+              mods, View Tree shows the indexed Galaxy declarations and their links.</small
+            >
+            <label class="check" id="allFunctionsOption" hidden>
+              <input type="checkbox" id="allFunctionsGui" />Galaxy source catalog (Custom Script)
+            </label>
+            <small id="allFunctionsHelp" hidden
+              >For mods. Create one editable, inactive Custom Script per function and compare the
+              reconstructed Galaxy byte for byte.</small
             >
           </section>
           <label class="check"><input type="checkbox" id="musicEnabled" />Enable music</label>
@@ -241,11 +251,38 @@
         <span id="treeCount">Nodes: 0 loaded</span>
         <button data-close="treeDialog" aria-label="Close hierarchy">X</button>
       </div>
-      <p>
+      <nav id="treeModes" aria-label="Tree view" hidden>
+        <button id="guiTreeMode" type="button" aria-pressed="true">RECOVERED GUI</button>
+        <button id="galaxyTreeMode" type="button" aria-pressed="false">ALL GALAXY</button>
+      </nav>
+      <p id="xmlTreeHelp">
         Root items and library references. Use arrow keys to navigate; expand nodes to load their
         children.
       </p>
-      <div id="hierarchy"></div>
+      <div id="workspaceToolbar" hidden>
+        <input
+          id="workspaceFilter"
+          type="search"
+          placeholder="Find a function, variable or file"
+          aria-label="Find a function, variable or file"
+        />
+        <span id="workspaceCoverage"></span>
+      </div>
+      <div id="treePanels">
+        <div id="hierarchy"></div>
+        <div id="galaxyHierarchy" hidden></div>
+        <section id="workspaceDetails" hidden aria-label="Galaxy declaration">
+          <h3 id="workspaceSelection"></h3>
+          <textarea
+            id="workspaceCode"
+            spellcheck="false"
+            aria-label="Edit Galaxy declaration"
+            hidden
+          ></textarea>
+          <ul id="workspaceReferences"></ul>
+          <button id="exportGalaxySource" type="button" disabled>EXPORT GALAXY FILE</button>
+        </section>
+      </div>
     </dialog>
     <dialog id="attributesDialog" aria-labelledby="attributesTitle">
       <div class="dialog-heading">

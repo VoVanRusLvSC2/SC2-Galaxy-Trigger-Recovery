@@ -1,6 +1,19 @@
 /** A UI capability describes a real backend, never a promised future converter. */
 export const triggerPreviewLimit = 64 * 1024 ** 2;
 
+export interface MarkupPage {
+  text: string;
+  offset: number;
+  totalBytes: number;
+  nextOffset: number | null;
+  remoteTree: boolean;
+}
+
+export interface MarkupTreeRow {
+  label: string;
+  key?: string;
+}
+
 export interface RecoveryField {
   key: string;
   label: string;
@@ -19,6 +32,7 @@ export interface RecoveryRequest {
   adapter: string;
   fields: Record<string, string>;
   fullGui: boolean;
+  allFunctionsGui?: boolean;
   recoverAttributes?: boolean;
   firstAttributeDefaults?: boolean;
   repairGalaxyCopy?: boolean;

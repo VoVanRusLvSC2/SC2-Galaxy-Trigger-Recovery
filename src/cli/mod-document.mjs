@@ -58,24 +58,54 @@ export function mergeStringTable(original, updates) {
   );
 }
 
-export function assertNoNewRawGui(before, after) {
+export function stringsForLibrary(text, libraryId) {
+  if (!text) return '';
+  assert(/^[0-9a-f]{8}$/iu.test(libraryId), 'Expected a recovered library ID');
+  const ownsKey = new RegExp(
+    `(?:^|/)lib_${libraryId}_[^/]+$|^Lib${libraryId}/|^Library/[^/]+/(?:lib_)?${libraryId}$`,
+    'iu',
+  );
+  return text
+    .replace(/^\uFEFF/u, '')
+    .split(/\r\n|\r|\n/u)
+    .filter((line) => {
+      const separator = line.indexOf('=');
+      return separator > 0 && ownsKey.test(line.slice(0, separator));
+    })
+    .join('\n');
+}
+
+export function assertNoNewRawGui(before, after, provedNative = new Set()) {
   const records = (xml) => {
-    const found = new Set();
+    const found = new Map();
     if (!xml.trim()) return found;
     function visit(node, owner = '') {
       if (node.tag === 'Library') owner = node.attributes.Id;
-      if (
-        node.tag === 'Element' &&
-        (node.attributes.Type === 'CustomScript' ||
-          node.children.some((child) => ['FlagNative', 'ScriptCode'].includes(child.tag)))
-      )
-        found.add([owner, node.attributes.Type, node.attributes.Id].join(':'));
+      if (node.tag === 'Element') {
+        const native = node.children.some((child) => child.tag === 'FlagNative');
+        const raw =
+          node.attributes.Type === 'CustomScript' ||
+          node.children.some((child) => child.tag === 'ScriptCode');
+        if (native || raw)
+          found.set(
+            [owner, node.attributes.Type, node.attributes.Id].join(':'),
+            native &&
+              !raw &&
+              node.attributes.Type === 'FunctionDef' &&
+              !node.children.some((child) =>
+                ['FlagCustomScript', 'ExpressionCode'].includes(child.tag),
+              ),
+          );
+      }
       for (const child of node.children) visit(child, owner);
     }
     visit(xmlTree(xml));
     return found;
   };
   const original = records(before);
-  for (const key of records(after))
-    assert(original.has(key), 'New Native/Custom Script GUI is forbidden: ' + key);
+  for (const [key, nativeOnly] of records(after))
+    assert(
+      original.has(key) || (nativeOnly && provedNative.has(key)),
+      'New Native/Custom Script GUI is forbidden: ' + key,
+    );
 }

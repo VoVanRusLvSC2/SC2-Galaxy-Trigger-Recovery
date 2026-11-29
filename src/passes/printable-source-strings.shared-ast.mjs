@@ -3,7 +3,7 @@
  * No calls, identifiers, operators, comments or statement order are edited.
  */
 import { decodeBoundAsciiString } from '../utilities/galaxy-ascii-string.mjs';
-const ignored = new Set(['parent', 'symbol', 'locals', 'flowNode', 'syntaxTokens']);
+const ignored = new Set(['parent', 'symbol', 'locals', 'flowNode', 'syntaxTokens', 'lineMap']);
 export function normalizePrintableSourceStrings(text, parse, document) {
   const ast = document ? document.input(text) : parse(text);
   if (ast.parseDiagnostics?.length)
@@ -37,8 +37,11 @@ export function normalizePrintableSourceStrings(text, parse, document) {
     for (const key of Object.keys(n)) {
       const child = n[key];
       if (!child || typeof child !== 'object' || ignored.has(key)) continue;
-      if (Array.isArray(child)) pending.push(...child);
-      else pending.push(child);
+      if (Array.isArray(child)) {
+        for (const item of child) pending.push(item);
+      } else {
+        pending.push(child);
+      }
     }
   }
   edits.sort((a, b) => b.start - a.start);

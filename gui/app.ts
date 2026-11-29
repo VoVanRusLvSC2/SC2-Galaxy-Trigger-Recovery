@@ -1,5 +1,11 @@
 import { createFilePicker } from './picker.js';
-import { buildHierarchy, renderHierarchy } from './hierarchy.js';
+import {
+  buildHierarchy,
+  hierarchyNames,
+  renderHierarchy,
+  type HierarchyNode,
+} from './hierarchy.js';
+import { openGalaxyWorkspace, type GalaxyWorkspace } from './workspace.js';
 import { createEditorSearch } from './search.js';
 import { createSettingsView } from './settings-view.js';
 import { createCodeViews } from './code-view.js';
@@ -9,9 +15,15 @@ import type {
   Artifact,
   AttributePreview,
   DocumentPreview,
+  MarkupPage,
+  MarkupTreeRow,
 } from './contracts.js';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const embeddedGuiPreviewTitle = 'candidates/recovered/EMBEDDED_GUI_PREVIEW/Triggers';
+const embeddedWorkspaceTitle = 'candidates/recovered/EMBEDDED_GUI_PREVIEW/GALAXY_WORKSPACE.json';
+let openWorkspaceKey = '';
+let treeRequest = 0;
 const token = document.querySelector<HTMLMetaElement>('meta[name="session-token"]')!.content;
 let adapters: RecoveryAdapter[] = [];
 let snapshot: JobSnapshot;
@@ -19,6 +31,17 @@ let shownArtifacts = '';
 let shownResult = '';
 let originalMarkupText = '';
 let markupRequest = '';
+let markupPageRequest = 0;
+let markupPage:
+  | {
+      artifact: Artifact;
+      offsets: number[];
+      index: number;
+      next: number | null;
+      paged: boolean;
+      remoteTree: boolean;
+    }
+  | undefined;
 let attributesRequest = 0;
 let opening = false;
 let loadedMap = '';
@@ -30,8 +53,11 @@ let automaticDefaults: Record<string, string> = {};
 let suggestedOutput = '';
 let configuredAdapter = '';
 let shownPhase = '';
+let stopping = false;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
 const notice = (text: string) => {
-  element('notice').textContent = text;
+  const target = document.getElementById('notice');
+  if (target) target.textContent = text;
 };
 const fail = (error: unknown) => notice(String(error));
 async function response(route: string, data?: unknown): Promise<Response> {
@@ -78,6 +104,9 @@ async function inspectMap(file: string) {
   if (!file) return;
   loadedMap = '';
   markupRequest = '';
+  markupPageRequest++;
+  markupPage = undefined;
+  element('markupPages').hidden = true;
   attributesRequest++;
   canRepairGalaxyCopy = false;
   inspectingMap = true;
@@ -186,12 +215,41 @@ async function artifactText(artifact: Artifact) {
     ? (await response(route + '&format=text')).text()
     : (await api<{ text: string }>(route)).text;
 }
+async function openMarkupPage(artifact: Artifact, offsets = [0], index = 0) {
+  const request = ++markupPageRequest;
+  const output = snapshot.output;
+  const route =
+    'artifact?id=' +
+    encodeURIComponent(artifact.id) +
+    '&format=markup-page&offset=' +
+    offsets[index];
+  const page = await api<MarkupPage>(route);
+  if (request !== markupPageRequest || output !== snapshot.output) return;
+  const paged = page.nextOffset !== null || index > 0;
+  markupPage = {
+    artifact,
+    offsets,
+    index,
+    next: page.nextOffset,
+    paged,
+    remoteTree: page.remoteTree,
+  };
+  metrics('markup', page.text);
+  element<HTMLTextAreaElement>('markup').scrollTop = 0;
+  element('markupPages').hidden = !paged;
+  element<HTMLButtonElement>('markupPrevious').disabled = index === 0;
+  element<HTMLButtonElement>('markupNext').disabled = page.nextOffset === null;
+  if (paged) {
+    const metric = element('markupMetric');
+    metric.textContent = `Page ${index + 1} · ${metric.textContent}`;
+    metric.title = `${(page.totalBytes / 1024 ** 2).toFixed(1)} MiB total · Export File downloads the full XML`;
+  }
+}
 async function preview(artifact: Artifact) {
   if (artifact.kind === 'archive') return downloadArtifact(artifact);
+  if (artifact.kind === 'markup') return openMarkupPage(artifact);
   const text = await artifactText(artifact);
-  if (artifact.kind === 'markup') {
-    metrics('markup', text);
-  } else if (artifact.kind === 'script') metrics('source', text);
+  if (artifact.kind === 'script') metrics('source', text);
   else {
     element('result').textContent = text;
     element('result').parentElement!.setAttribute('open', '');
@@ -205,16 +263,19 @@ function download(blob: Blob, name: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-async function downloadArtifact(artifact: Artifact) {
+async function downloadArtifact(artifact: Artifact, exportName?: string) {
   const result = await response('download?id=' + encodeURIComponent(artifact.id));
   const name = artifact.title.split('/').at(-1)!;
   const prefix = artifact.draft ? 'Draft-' : artifact.kind === 'archive' ? 'Recovered-' : '';
-  download(await result.blob(), prefix + name);
+  download(await result.blob(), exportName ?? prefix + name);
 }
 function render(state: JobSnapshot) {
   snapshot = state;
   const active =
     state.phase === 'running' || (state.phase === 'cancelled' && state.exitCode === undefined);
+  const mod = /\.sc2mod$/iu.test(loadedMap);
+  element('allFunctionsOption').hidden = !mod;
+  element('allFunctionsHelp').hidden = !mod;
   const percent = state.progress?.percent ?? (state.phase === 'finished' ? 100 : 0);
   const estimate = percent > 0 && percent < 100 ? '~' : '';
   element('status').textContent = `${state.phase.toUpperCase()} · ${estimate}${percent}%`;
@@ -243,6 +304,9 @@ function render(state: JobSnapshot) {
   element<HTMLFieldSetElement>('settings').disabled = active;
   element<HTMLButtonElement>('cancel').disabled = !active && !opening;
   const insert = element<HTMLButtonElement>('insertTriggers');
+  const hasEmbeddedPreview = state.artifacts.some(
+    (artifact) => artifact.title === embeddedGuiPreviewTitle,
+  );
   insert.disabled =
     state.phase === 'cancelled' ||
     (active ? !state.recoveredMarkup : !(state.recoveredArchive || state.recoveredMarkup));
@@ -250,18 +314,23 @@ function render(state: JobSnapshot) {
     ? 'DOWNLOAD DRAFT'
     : !state.recoveredArchive && state.recoveredMarkup
       ? 'DOWNLOAD TRIGGERS XML'
-      : /\.sc2mod$/i.test(state.recoveredArchive?.title ?? loadedMap ?? '')
-        ? 'INSERT TRIGGERS INTO MOD'
-        : 'INSERT TRIGGERS INTO MAP';
+      : hasEmbeddedPreview
+        ? 'DOWNLOAD MOD COPY'
+        : /\.sc2mod$/i.test(state.recoveredArchive?.title ?? loadedMap ?? '')
+          ? 'INSERT TRIGGERS INTO MOD'
+          : 'INSERT TRIGGERS INTO MAP';
   insert.title = state.recoveredArchive?.draft
     ? 'Download the packed draft. Validation did not finish.'
     : !state.recoveredArchive && state.recoveredMarkup
       ? state.phase === 'running'
         ? 'Download the recovered XML while the map is being verified'
         : 'Download the recovered XML'
-      : 'Save a copy with embedded triggers';
+      : hasEmbeddedPreview
+        ? 'Save the runtime-preserving mod copy. Export File saves the embedded GUI preview.'
+        : 'Save a copy with embedded triggers';
   element<HTMLButtonElement>('exportFile').disabled = active || !originalMarkupText;
-  element<HTMLButtonElement>('treeButton').disabled = active || !originalMarkupText;
+  element<HTMLButtonElement>('treeButton').disabled =
+    active || (!originalMarkupText && !state.artifacts.some(isPackageGalaxy));
   element<HTMLButtonElement>('attributesButton').disabled = !loadedMap || inspectingMap;
   const recovered = element<HTMLSelectElement>('attributeSource').options[1];
   if (recovered) {
@@ -295,6 +364,12 @@ function render(state: JobSnapshot) {
           status?: string;
           error?: string;
           warning?: string;
+          embeddedGui?: {
+            recoveredFunctions: number;
+            functions?: number;
+            recoveredGlobals?: number;
+            embeddedInMod?: boolean;
+          };
           dependencyWarnings?: {
             substitutions?: { reference: string; file: string }[];
             packages?: string[];
@@ -330,6 +405,20 @@ function render(state: JobSnapshot) {
         error.textContent = report.error.split('\n')[0]!;
         element('verdict').append(error);
         notice(error.textContent);
+      }
+      if (report.embeddedGui) {
+        const preview = document.createElement('p');
+        const count = report.embeddedGui.recoveredFunctions;
+        preview.textContent =
+          report.embeddedGui.functions === undefined
+            ? `${count} editable functions verified against Galaxy.`
+            : `${count} of ${report.embeddedGui.functions} functions verified in GUI. View Tree opens all indexed Galaxy declarations.`;
+        element('verdict').append(preview);
+        if (report.embeddedGui.embeddedInMod) {
+          const packed = document.createElement('p');
+          packed.textContent = 'Download Mod Copy includes the recovered GUI library.';
+          element('verdict').append(packed);
+        }
       }
       const warnings = report.dependencyWarnings;
       if (warnings) {
@@ -372,7 +461,9 @@ function render(state: JobSnapshot) {
       element('artifacts').append(button);
     }
     const archiveFolder = state.recoveredArchive?.title.split('/').slice(0, -1).join('/');
+    const embeddedMarkup = state.artifacts.find((a) => a.title === embeddedGuiPreviewTitle);
     const markup =
+      embeddedMarkup ??
       state.artifacts.find((a) => a.title === archiveFolder + '/components/Triggers') ??
       state.artifacts.find((a) => a.kind === 'markup' && a.title.includes('/components/')) ??
       state.artifacts.find((a) => a.kind === 'markup');
@@ -380,9 +471,13 @@ function render(state: JobSnapshot) {
     const requestedMarkup = markup ? `${state.output}/${markup.title}` : '';
     if (markup && requestedMarkup !== markupRequest) {
       markupRequest = requestedMarkup;
-      artifactText(markup)
-        .then((text) => {
-          if (markupRequest === requestedMarkup) metrics('markup', text);
+      openMarkupPage(markup)
+        .then(() => {
+          if (markupRequest !== requestedMarkup) return;
+          if (embeddedMarkup)
+            notice(
+              'Showing verified embedded Galaxy functions. Export File saves this XML preview.',
+            );
         })
         .catch((error) => {
           if (markupRequest === requestedMarkup) fail(error);
@@ -409,14 +504,96 @@ function render(state: JobSnapshot) {
         .catch(fail);
   }
 }
-function showTree() {
-  const xml = new DOMParser().parseFromString(
-    element<HTMLTextAreaElement>('markup').value,
-    'text/xml',
-  );
-  renderHierarchy(element('hierarchy'), buildHierarchy(xml), element('treeCount'));
+function isPackageGalaxy(item: Artifact) {
+  return item.kind === 'script' && item.title.startsWith('package/');
+}
+
+async function showTree(mode?: 'gui' | 'galaxy') {
+  const request = ++treeRequest;
+  const state = snapshot;
   const dialog = element<HTMLDialogElement>('treeDialog');
+  const artifact = state.artifacts.find((item) => item.title === embeddedWorkspaceTitle);
+  const galaxy = mode ? mode === 'galaxy' : !!artifact || !originalMarkupText;
+  const sources = state.artifacts.filter(isPackageGalaxy);
+  const current = () => request === treeRequest && snapshot.output === state.output;
+  dialog.classList.toggle('workspace', galaxy);
+  element('treeModes').hidden = !sources.length;
+  element('guiTreeMode').setAttribute('aria-pressed', String(!galaxy));
+  element<HTMLButtonElement>('guiTreeMode').disabled = !originalMarkupText;
+  element('galaxyTreeMode').setAttribute('aria-pressed', String(galaxy));
+  element('workspaceToolbar').hidden = !galaxy;
+  element('workspaceDetails').hidden = !galaxy;
+  element('galaxyHierarchy').hidden = !galaxy;
+  element('hierarchy').hidden = galaxy;
+  element('treeCount').hidden = galaxy;
+  element('xmlTreeHelp').hidden = galaxy;
   if (!dialog.open) dialog.show();
+  if (galaxy) {
+    const key = state.output + '/' + (artifact?.id ?? 'all-galaxy');
+    if (key !== openWorkspaceKey) {
+      element('galaxyHierarchy').replaceChildren();
+      element('workspaceDetails').hidden = true;
+      element('workspaceCoverage').textContent = 'Indexing Galaxy files…';
+      const workspace = artifact
+        ? (JSON.parse(await artifactText(artifact)) as GalaxyWorkspace)
+        : await api<GalaxyWorkspace>('galaxy-workspace');
+      if (!current()) return;
+      const sourceArtifacts = new Map(sources.map((item) => [item.title.toLowerCase(), item]));
+      openGalaxyWorkspace(
+        workspace,
+        (filename) => {
+          const item = sourceArtifacts.get('package/' + filename.toLowerCase());
+          if (!item) throw Error('Source file is unavailable: ' + filename);
+          return artifactText(item);
+        },
+        download,
+        fail,
+      );
+      openWorkspaceKey = key;
+      element('workspaceDetails').hidden = false;
+    }
+  } else if (markupPage?.remoteTree) {
+    const artifact = markupPage.artifact;
+    const route = 'artifact?format=markup-tree&id=' + encodeURIComponent(artifact.id);
+    function hierarchyNode(row: MarkupTreeRow, ancestors: ReadonlySet<string>): HierarchyNode {
+      if (!row.key || ancestors.has(row.key))
+        return { label: row.key ? '[Loop] ' + row.label : row.label, children: () => [] };
+      const next = new Set(ancestors).add(row.key);
+      return {
+        label: row.label,
+        children: () => [],
+        loadChildren: async () => {
+          const children = await api<MarkupTreeRow[]>(
+            route + '&node=' + encodeURIComponent(row.key!),
+          );
+          return current() ? children.map((child) => hierarchyNode(child, next)) : [];
+        },
+      };
+    }
+    renderHierarchy(
+      element('hierarchy'),
+      hierarchyNode({ label: 'TriggerData', key: 'root' }, new Set()),
+      element('treeCount'),
+      (error) => {
+        if (current()) fail(error);
+      },
+    );
+  } else {
+    const stringsTitle = markupPage?.artifact.title.replace(/\/Triggers$/u, '/TriggerStrings.txt');
+    const strings = state.artifacts.find((item) => item.title === stringsTitle);
+    const [markup, names] = await Promise.all([
+      markupPage?.paged
+        ? artifactText(markupPage.artifact)
+        : element<HTMLTextAreaElement>('markup').value,
+      strings ? artifactText(strings) : '',
+    ]);
+    if (!current()) return;
+    const model = buildHierarchy(
+      new DOMParser().parseFromString(markup, 'text/xml'),
+      hierarchyNames(names),
+    );
+    renderHierarchy(element('hierarchy'), model, element('treeCount'));
+  }
 }
 async function loadAttributes() {
   const requested = ++attributesRequest;
@@ -492,12 +669,15 @@ async function startRecovery(repairGalaxyCopy = false) {
       input.value.trim(),
     ]),
   );
+  const allFunctionsGui =
+    /\.sc2mod$/iu.test(loadedMap) && element<HTMLInputElement>('allFunctionsGui').checked;
   try {
     render(
       await api<JobSnapshot>('recover', {
         adapter: element<HTMLSelectElement>('adapter').value,
         fields,
-        fullGui: element<HTMLInputElement>('fullGui').checked,
+        fullGui: !allFunctionsGui && element<HTMLInputElement>('fullGui').checked,
+        allFunctionsGui,
         recoverAttributes: element<HTMLInputElement>('recoverAttributes').checked,
         firstAttributeDefaults: element<HTMLInputElement>('firstAttributeDefaults').checked,
         ...(repairGalaxyCopy ? { repairGalaxyCopy } : {}),
@@ -550,12 +730,18 @@ element('attributesButton').onclick = () => {
   void loadAttributes();
 };
 element('attributeSource').onchange = () => void loadAttributes();
-element('treeButton').onclick = () => {
-  try {
-    showTree();
-  } catch (error) {
-    fail(error);
-  }
+element('treeButton').onclick = () => void showTree().catch(fail);
+element('guiTreeMode').onclick = () => void showTree('gui').catch(fail);
+element('galaxyTreeMode').onclick = () => void showTree('galaxy').catch(fail);
+element('markupPrevious').onclick = () => {
+  if (markupPage && markupPage.index > 0)
+    void openMarkupPage(markupPage.artifact, markupPage.offsets, markupPage.index - 1).catch(fail);
+};
+element('markupNext').onclick = () => {
+  if (!markupPage || markupPage.next === null) return;
+  const { artifact, offsets, index, next } = markupPage;
+  const pages = [...offsets.slice(0, index + 1), next];
+  void openMarkupPage(artifact, pages, index + 1).catch(fail);
 };
 element('insertTriggers').onclick = () => {
   const artifact = snapshot?.recoveredArchive ?? snapshot?.recoveredMarkup;
@@ -567,7 +753,9 @@ element('insertTriggers').onclick = () => {
           ? 'Draft downloaded with embedded triggers. Review the failure in GEN INFO.'
           : artifact.kind === 'markup'
             ? 'Recovered Triggers XML downloaded.'
-            : 'Download started. The recovered copy contains the embedded triggers.',
+            : snapshot.artifacts.some((item) => item.title === embeddedGuiPreviewTitle)
+              ? 'Mod copy downloaded. Export File saves the embedded GUI preview separately.'
+              : 'Download started. The recovered copy contains the embedded triggers.',
       ),
     )
     .catch(fail);
@@ -581,8 +769,13 @@ element<HTMLFormElement>('exportForm').onsubmit = (event) => {
     return;
   }
   const text = originalMarkupText;
+  const artifact = markupPage?.artifact;
   element<HTMLDialogElement>('exportDialog').close();
   element<HTMLButtonElement>('exportFile').focus();
+  if (artifact) {
+    void downloadArtifact(artifact, name).catch(fail);
+    return;
+  }
   requestAnimationFrame(() => {
     setTimeout(() => download(new Blob([text], { type: 'application/xml' }), name), 0);
   });
@@ -594,12 +787,18 @@ element('cancel').onclick = () => {
   }
   api<JobSnapshot>('cancel', {}).then(render).catch(fail);
 };
-element('shutdown').onclick = () => {
-  api('shutdown', {})
-    .then(() => {
-      document.body.textContent = 'SC2 Galaxy Trigger Recovery stopped. You may close this tab.';
-    })
-    .catch(fail);
+element('shutdown').onclick = async () => {
+  if (stopping) return;
+  stopping = true;
+  clearTimeout(pollTimer);
+  try {
+    await api('shutdown', {});
+    document.body.textContent = 'SC2 Galaxy Trigger Recovery stopped. You may close this tab.';
+  } catch (error) {
+    stopping = false;
+    fail(error);
+    schedulePoll();
+  }
 };
 element<HTMLSelectElement>('adapter').onchange = configure;
 element('fullscreen').onclick = async () => {
@@ -685,6 +884,22 @@ divider.onkeydown = (event) => {
 window.addEventListener('beforeunload', (event) => {
   if (snapshot?.phase === 'running') event.preventDefault();
 });
+async function poll() {
+  if (stopping) return;
+  try {
+    const state = await api<JobSnapshot>('state');
+    if (!stopping) render(state);
+  } catch (error) {
+    if (!stopping) fail(error);
+    return;
+  }
+  schedulePoll();
+}
+function schedulePoll() {
+  if (stopping) return;
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, 1000);
+}
 async function initialize() {
   adapters = await api<RecoveryAdapter[]>('adapters');
   const defaults = await api<Record<string, string>>('defaults');
@@ -714,15 +929,6 @@ async function initialize() {
   }
   await settingsView.initialize();
   render(state);
-  async function poll() {
-    try {
-      render(await api<JobSnapshot>('state'));
-    } catch (error) {
-      fail(error);
-      return;
-    }
-    setTimeout(poll, 1000);
-  }
-  setTimeout(poll, 1000);
+  schedulePoll();
 }
 initialize().catch(fail);

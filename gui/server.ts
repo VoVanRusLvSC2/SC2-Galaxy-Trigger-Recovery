@@ -6,7 +6,7 @@ import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { adapters, inspectSc2Attributes, selectAdapter } from './adapters.js';
 import {
   triggerPreviewLimit,
@@ -17,6 +17,8 @@ import {
 import { discoverDefaults } from './defaults.js';
 import { listFiles, filePlaces } from './files.js';
 import { createPreferenceStore } from './preferences.js';
+import { readMarkupPage } from './markup-preview.js';
+import { openLargeMarkupTree } from './large-markup-tree.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const assets = path.join(root, 'gui');
@@ -34,6 +36,7 @@ let starting = false;
 let inspecting = false;
 let inspectedPackage: string | undefined;
 let artifacts = new Map<string, string>();
+let markupTree: { key: string; read: ReturnType<typeof openLargeMarkupTree> } | undefined;
 let progressTail = '';
 const log = (chunk: string) => {
   state.log = (state.log + chunk).slice(-limit);
@@ -69,6 +72,7 @@ const log = (chunk: string) => {
 };
 
 async function collectArtifacts(output: string) {
+  markupTree = undefined;
   output = await fs.realpath(output);
   const found: Artifact[] = [];
   const collected = new Map<string, string>();
@@ -136,8 +140,11 @@ async function collectArtifacts(output: string) {
         (/\.(galaxy|sc2map|sc2mod)$/i.test(item.name) ||
           item.name === 'Triggers' ||
           item.name === 'ORIGINAL_AUTHORED_TRIGGERS.xml' ||
+          (item.name === 'TriggerStrings.txt' &&
+            ['all-functions-gui', 'EMBEDDED_GUI_PREVIEW'].includes(path.basename(directory))) ||
+          item.name === 'GALAXY_COMPARISON.json' ||
           item.name === 'preparation.json' ||
-          /^(RESULT|PREVIEW_REPORT|SOURCE_(?:DIAGNOSTICS|REPAIR)|DECLARATION_DIFF|AUTHORED_DEPENDENCY_SCOPE|DEPENDENCY_WARNINGS|ATTRIBUTE.*|MANIFEST|STRICT_BENCHMARK)\.json$/i.test(
+          /^(RESULT|PREVIEW_REPORT|GALAXY_WORKSPACE|SOURCE_(?:DIAGNOSTICS|REPAIR)|DECLARATION_DIFF|AUTHORED_DEPENDENCY_SCOPE|DEPENDENCY_WARNINGS|ATTRIBUTE.*|MANIFEST|STRICT_BENCHMARK)\.json$/i.test(
             item.name,
           ))
       ) {
@@ -197,6 +204,63 @@ async function resolveArtifact(id: string) {
   return actual;
 }
 
+let galaxyWorkspace: { output: string; value: Promise<unknown> } | undefined;
+async function allGalaxySources() {
+  const { output } = state;
+  if (!output) throw Error('Generate triggers to load the Galaxy workspace.');
+  if (galaxyWorkspace?.output === output) return galaxyWorkspace.value;
+  const files = state.artifacts.filter(
+    (item) => item.kind === 'script' && item.title.startsWith('package/'),
+  );
+  if (!files.length) throw Error('This recovery has no extracted Galaxy files.');
+  const preparation = state.artifacts.find((item) => item.title === 'preparation.json');
+  const value = (async () => {
+    const paths = await Promise.all(
+      files.map(async (item) => ({
+        fileName: item.title.slice('package/'.length),
+        actual: await resolveArtifact(item.id),
+      })),
+    );
+    const sources = await Promise.all(
+      paths.map(async ({ fileName, actual }) => ({
+        fileName,
+        text: await fs.readFile(actual, 'utf8'),
+      })),
+    );
+    if (state.output !== output) throw Error('The recovery output changed while loading Galaxy.');
+    const evidence = preparation
+      ? JSON.parse(await fs.readFile(await resolveArtifact(preparation.id), 'utf8'))
+      : {};
+    const roots = evidence.libraryUnits?.length
+      ? evidence.libraryUnits.map(({ body, header }: { body?: string; header?: string }) =>
+          [body, header].filter(Boolean),
+        )
+      : [
+          [
+            sources.find((item) => /(?:^|\/)mapscript\.galaxy$/i.test(item.fileName))?.fileName,
+          ].filter(Boolean),
+        ];
+    const { indexEmbeddedGalaxy } = await import(
+      pathToFileURL(path.join(root, 'src/cli/embedded-galaxy-index.mjs')).href
+    );
+    const { files: indexed, symbols } = indexEmbeddedGalaxy(
+      sources,
+      [],
+      evidence.includeEvidence ?? [],
+      roots,
+      [],
+    );
+    return { files: indexed, symbols };
+  })();
+  galaxyWorkspace = { output, value };
+  try {
+    return await value;
+  } catch (error) {
+    if (galaxyWorkspace?.value === value) galaxyWorkspace = undefined;
+    throw error;
+  }
+}
+
 function recoveryWorker(installation: string) {
   const directory = path.resolve(installation);
   const key = process.platform === 'win32' ? directory.toLowerCase() : directory;
@@ -244,6 +308,7 @@ async function startJob(request: RecoveryRequest) {
     }
     const args = adapter.command(request, root);
     artifacts = new Map();
+    markupTree = undefined;
     progressTail = '';
     state = {
       phase: 'running',
@@ -441,6 +506,7 @@ const server = http.createServer(async (req, res) => {
             artifacts: [],
           };
           artifacts = new Map();
+          markupTree = undefined;
           return json(res, preview);
         } finally {
           inspecting = false;
@@ -469,13 +535,49 @@ const server = http.createServer(async (req, res) => {
           );
         return json(res, { ...preview, inferred });
       }
+      if (req.method === 'GET' && url.pathname === '/api/galaxy-workspace')
+        return json(res, await allGalaxySources());
       if (req.method === 'GET' && ['/api/artifact', '/api/download'].includes(url.pathname)) {
-        const actual = await resolveArtifact(url.searchParams.get('id') ?? '');
+        const artifactId = url.searchParams.get('id') ?? '';
+        const actual = await resolveArtifact(artifactId);
         const download = url.pathname === '/api/download';
         const markup = path.basename(actual).toLowerCase() === 'triggers';
+        if (!download && markup && url.searchParams.get('format') === 'markup-page')
+          return json(
+            res,
+            await readMarkupPage(actual, Number(url.searchParams.get('offset') ?? 0)),
+          );
+        if (!download && markup && url.searchParams.get('format') === 'markup-tree') {
+          const stat = await fs.stat(actual);
+          const key = JSON.stringify([actual, stat.size, stat.mtimeMs]);
+          if (markupTree?.key !== key) {
+            const title = state.artifacts.find(({ id }) => id === artifactId)?.title;
+            const strings = state.artifacts.find(
+              (artifact) =>
+                artifact.title === title?.replace(/\/Triggers$/u, '/TriggerStrings.txt'),
+            );
+            markupTree = {
+              key,
+              read: (async () => {
+                const file = strings && (await resolveArtifact(strings.id));
+                const text =
+                  file && (await fs.stat(file)).size <= 16 * 1024 ** 2
+                    ? await fs.readFile(file, 'utf8')
+                    : '';
+                return openLargeMarkupTree(actual, text);
+              })(),
+            };
+          }
+          const pending = markupTree.read;
+          const read = await pending.catch((error) => {
+            if (markupTree?.read === pending) markupTree = undefined;
+            throw error;
+          });
+          return json(res, read(url.searchParams.get('node') ?? 'root'));
+        }
         const rawText = markup && url.searchParams.get('format') === 'text';
-        const maxBytes = download ? 128 * 1024 ** 2 : markup ? triggerPreviewLimit : 16 * 1024 ** 2;
-        if ((await fs.stat(actual)).size > maxBytes)
+        const maxBytes = markup ? triggerPreviewLimit : 16 * 1024 ** 2;
+        if (!download && (await fs.stat(actual)).size > maxBytes)
           throw Error('Artifact exceeds preview limit; open it from the output folder.');
         if (download || rawText) {
           res.writeHead(200, {
@@ -516,6 +618,7 @@ const server = http.createServer(async (req, res) => {
       '/app.js': ['dist/app.js', 'text/javascript'],
       '/picker.js': ['dist/picker.js', 'text/javascript'],
       '/hierarchy.js': ['dist/hierarchy.js', 'text/javascript'],
+      '/workspace.js': ['dist/workspace.js', 'text/javascript'],
       '/search.js': ['dist/search.js', 'text/javascript'],
       '/settings-view.js': ['dist/settings-view.js', 'text/javascript'],
       '/code-view.js': ['dist/code-view.js', 'text/javascript'],

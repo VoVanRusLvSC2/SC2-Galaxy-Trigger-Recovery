@@ -198,7 +198,15 @@ const sc2: BackendAdapter = {
     ],
   },
   command(
-    { fields, fullGui, recoverAttributes, firstAttributeDefaults, libraryRoots, repairGalaxyCopy },
+    {
+      fields,
+      fullGui,
+      allFunctionsGui,
+      recoverAttributes,
+      firstAttributeDefaults,
+      libraryRoots,
+      repairGalaxyCopy,
+    },
     root,
   ) {
     if (!/\.sc2(map|mod)$/i.test(fields.input ?? ''))
@@ -216,7 +224,11 @@ const sc2: BackendAdapter = {
     ];
     if (fields.benchmark?.trim()) args.push('--benchmark', fields.benchmark);
     if (fields.attributeIndex?.trim()) args.push('--attribute-index', fields.attributeIndex);
-    if (fullGui) args.push('--full-gui');
+    if (allFunctionsGui) {
+      if (!/\.sc2mod$/iu.test(fields.input ?? ''))
+        throw Error('All Galaxy Functions requires an SC2 mod.');
+      args.push('--all-functions-gui');
+    } else if (fullGui) args.push('--full-gui');
     if (repairGalaxyCopy) args.push('--repair-galaxy-copy');
     if (recoverAttributes === false) args.push('--no-attribute-recovery');
     if (firstAttributeDefaults === true) args.push('--first-attribute-defaults');
@@ -230,6 +242,8 @@ export function selectAdapter(request: RecoveryRequest): BackendAdapter {
   if (!adapter) throw Error('Unsupported recovery adapter.');
   if (!request.fields || typeof request.fields !== 'object' || typeof request.fullGui !== 'boolean')
     throw Error('Invalid recovery request.');
+  if (request.allFunctionsGui !== undefined && typeof request.allFunctionsGui !== 'boolean')
+    throw Error('Invalid all-functions GUI option.');
   if (request.recoverAttributes !== undefined && typeof request.recoverAttributes !== 'boolean')
     throw Error('Invalid attribute recovery option.');
   if (
