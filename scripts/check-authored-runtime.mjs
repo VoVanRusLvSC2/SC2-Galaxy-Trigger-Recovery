@@ -27,6 +27,7 @@ import { verifyOwnedTriggerStorageTransfer } from '../src/conversion/native-expr
 import { createNativeGuiSourceInterfaces } from '../src/conversion/dependency-document-root/native-gui-source-interfaces.naming-index.r1820.mjs';
 import { recoverLocalizedExternalGui } from '../src/conversion/implicit-gui-localization/localized-external-key-retention.mjs';
 import { parseOwnedTriggerDocument } from '../src/conversion/implicit-gui-localization/trigger-document-scope.mjs';
+import { recognizeGeneratedInitialization } from '../src/conversion/native-expression-identity/g2t-initialization-alternate-3.mjs';
 
 const xml = `<?xml version="1.0"?>
 <TriggerData Version="2"><!-- authored bytes stay intact -->
@@ -300,6 +301,46 @@ assert.equal(params.AAAA0001.valueType.type, 'text');
 assert.equal(params.AAAA0001.functionCall, undefined);
 assert(params.AAAA0002.functionCall && params.AAAA0003.functionCall);
 assert.equal(params.AAAA0004.functionCall, undefined);
+
+const selectGlobal = 'int gv_selection;';
+const imageArray = 'int[2] gv_images;';
+const recognizeStartup = (declarations) => {
+  const ast = parseGalaxySource(
+    `${declarations}
+void InitLibs() { libNtve_InitLib(); }
+void InitGlobals() {
+    int init_i;
+    gv_selection = gv_images[0];
+    for (init_i = 0; init_i <= 1; init_i += 1) { gv_images[init_i] = 42; }
+}
+void InitTriggers() {}
+void InitMap() { InitLibs(); InitGlobals(); InitTriggers(); }
+`,
+    'ordered-initializers.galaxy',
+  );
+  assert.equal(ast.parseDiagnostics.length, 0);
+  return model.withImplicitLibrary('Map', () =>
+    recognizeGeneratedInitialization(
+      ast.statements,
+      'Map',
+      'Ntve',
+      new Set(),
+      [],
+      undefined,
+      undefined,
+      {
+        verifyInitializerOrder: true,
+      },
+    ),
+  );
+};
+const orderedStartup = recognizeStartup(`${selectGlobal}\n${imageArray}`);
+assert.deepEqual(orderedStartup.declarationOrderedTargets, ['gv_selection', 'gv_images']);
+assert.equal(orderedStartup.initialValues.get('gv_selection').expression.name, 'gv_images');
+assert.equal(orderedStartup.customInitializerBody, undefined);
+const reorderedStartup = recognizeStartup(`${imageArray}\n${selectGlobal}`);
+assert(reorderedStartup.customInitializerBody, 'The original read must happen before the fill');
+assert.equal(reorderedStartup.initialValues.size, 0);
 
 console.log(
   'Authored runtime passed: implicit/explicit scope, SubFunction ownership, colliding library IDs, complete reference inventory and surgical byte preservation.',

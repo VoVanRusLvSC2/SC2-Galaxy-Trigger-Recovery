@@ -496,7 +496,13 @@ function plainBody(declaration) {
 
  *  statement encodes something the element model cannot store. */
 
-function foldInitialization(body, globals, structures, completionGlobals) {
+function foldInitialization(
+  body,
+  globals,
+  structures,
+  completionGlobals,
+  preserveDeclarationOrder = false,
+) {
   const traceFailure = (reason, node) => {
     if (globalThis.process?.env?.['MX_G2T_TRACE_INITIALIZATION'] === '1') {
       console.error(
@@ -526,6 +532,7 @@ function foldInitialization(body, globals, structures, completionGlobals) {
   const initialValues = new Map();
 
   const writes = [];
+  const targets = [];
 
   const structureValues = [];
 
@@ -540,6 +547,7 @@ function foldInitialization(body, globals, structures, completionGlobals) {
       if (!spread && (!direct || !globals.has(direct.base)))
         return traceFailure('unfoldable-statement', statement);
 
+      targets.push(spread?.array ?? direct.base);
       if (spread)
         for (const entry of spread.members) structureValues.push({ array: spread.array, ...entry });
       else structureValues.push({ array: direct.base, path: direct.path, value: direct.value });
@@ -551,21 +559,30 @@ function foldInitialization(body, globals, structures, completionGlobals) {
       return traceFailure('duplicate-or-completion-write', statement);
 
     writes.push(write);
+    targets.push(write.name);
 
     initialValues.set(write.name, write.value);
   }
 
-  // The model stores an initial value per variable, not a statement order, so
-
-  // a value that reads a global assigned after it encodes an ordering that
-
-  // would be lost. Those stay as written rather than being folded.
-
-  for (let index = 0; index < writes.length; index += 1) {
-    const later = new Set(writes.slice(index + 1).map((write) => write.name));
-
-    for (const name of identifierNames(writes[index].value))
-      if (later.has(name)) return traceFailure(`forward-read:${name}`, writes[index].value);
+  // Preserve forward reads only when every write follows the declaration order
+  // used by the GUI emitter. Keep the original read, including its array index.
+  const writeOrder = new Map(writes.map(({ name }, index) => [name, index]));
+  let declarationOrderedTargets;
+  for (const [index, write] of writes.entries()) {
+    const later = [...identifierNames(write.value)].find((name) => writeOrder.get(name) > index);
+    if (!later) continue;
+    const declarations = new Map([...globals.keys()].map((name, ordinal) => [name, ordinal]));
+    if (
+      !preserveDeclarationOrder ||
+      targets.some(
+        (name, ordinal) =>
+          !declarations.has(name) ||
+          (ordinal > 0 && declarations.get(name) < declarations.get(targets[ordinal - 1])),
+      )
+    )
+      return traceFailure(`forward-read:${later}`, write.value);
+    declarationOrderedTargets = [...new Set(targets)];
+    break;
   }
 
   if (canonical.requiresInitializationOrderProof) {
@@ -589,7 +606,11 @@ function foldInitialization(body, globals, structures, completionGlobals) {
     }
   }
 
-  return { initialValues, structureValues };
+  return {
+    initialValues,
+    structureValues,
+    ...(declarationOrderedTargets && { declarationOrderedTargets }),
+  };
 }
 
 function callName(statement) {
@@ -1899,7 +1920,7 @@ export function recognizeGeneratedInitialization(
   dependencyLibraryIds = [],
   initializedDependencies,
   provenInitializedReferences,
-  adjacentContext,
+  startupContext,
 ) {
   const exact = (input) => {
     const view = projectClosedEmptyTailCompletionGuards(input);
@@ -1911,6 +1932,7 @@ export function recognizeGeneratedInitialization(
       dependencyLibraryIds,
       initializedDependencies,
       provenInitializedReferences,
+      startupContext?.verifyInitializerOrder === true,
     );
     return recognized ? { ...recognized, closedEmptyTailGuardProof: view.proof } : undefined;
   };
@@ -1923,7 +1945,7 @@ export function recognizeGeneratedInitialization(
       exact,
       getTypeName,
       recognizeMapStageAliases,
-      adjacentContext,
+      startupContext,
     ) ??
     recognizeMapStageAliases(nodes, libraryId, exact, getTypeName)
   );
@@ -1937,6 +1959,7 @@ function recognizeGeneratedInitializationExact(
   dependencyLibraryIds = [],
   initializedDependencies,
   provenInitializedReferences,
+  verifyInitializerOrder,
 ) {
   const definitions = new Map();
 
@@ -2185,6 +2208,7 @@ function recognizeGeneratedInitializationExact(
       globals,
       structures,
       triggerInitializers,
+      verifyInitializerOrder,
     )
   );
 }
@@ -2515,6 +2539,7 @@ function recognizeMapInitialization(
   globals,
   structures,
   triggerInitializers,
+  verifyInitializerOrder,
 ) {
   if (libraryPrefix(libraryId) !== '') return undefined;
 
@@ -2652,7 +2677,13 @@ function recognizeMapInitialization(
   const custom = initializers ? { customScriptInitializers: initializers } : {};
 
   const folded = variableBody
-    ? foldInitialization(variableBody, globals, structures, completionGlobals)
+    ? foldInitialization(
+        variableBody,
+        globals,
+        structures,
+        completionGlobals,
+        verifyInitializerOrder,
+      )
     : undefined;
 
   if (folded) return { functions, completionGlobals, ...folded, ...custom };

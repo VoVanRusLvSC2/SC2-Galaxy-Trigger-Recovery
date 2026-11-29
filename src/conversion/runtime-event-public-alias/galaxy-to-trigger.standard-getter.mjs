@@ -117,6 +117,7 @@ import {
 } from '../native-expression-identity/editor-layout.mjs';
 
 import { recognizeGeneratedInitialization } from '../native-expression-identity/g2t-initialization-alternate-3.mjs';
+import { orderedVariables } from './trigger-to-galaxy.mjs';
 
 import {
   contextualAutoAncestor,
@@ -1804,6 +1805,10 @@ function convertGalaxyToTriggerLibraryBody(galaxySource, headerSource, options) 
   for (const [name, definition] of provedEventOnlySymbols) funcNameToFuncDef.set(name, definition);
 
   const generatedInit = (name) => generatedInitializers.has(name);
+  const startupContext = {
+    ...options.adjacentInitializationContext,
+    verifyInitializerOrder: options.implicitLibrary === true,
+  };
 
   let initialization = options.preserveInitialization
     ? undefined
@@ -1828,7 +1833,7 @@ function convertGalaxyToTriggerLibraryBody(galaxySource, headerSource, options) 
         options.provenInitializedReferences
           ? new Set(options.provenInitializedReferences)
           : undefined,
-        options.adjacentInitializationContext,
+        startupContext,
       );
   const sourceInitializerWeave =
     !initialization &&
@@ -1857,7 +1862,7 @@ function convertGalaxyToTriggerLibraryBody(galaxySource, headerSource, options) 
                 options.provenInitializedReferences
                   ? new Set(options.provenInitializedReferences)
                   : undefined,
-                options.adjacentInitializationContext,
+                startupContext,
               ),
               { program: options.programContext, statements: view, libraryId: libId },
             ),
@@ -3580,6 +3585,21 @@ function convertGalaxyToTriggerLibraryBody(galaxySource, headerSource, options) 
       },
     );
   try {
+    if (initialization?.declarationOrderedTargets) {
+      const expected = initialization.declarationOrderedTargets.map(
+        (name) => globalVarByGalaxyName.get(name)?.id,
+      );
+      const targets = new Set(expected);
+      const actual = orderedVariables(result)
+        .map(({ id }) => id)
+        .filter((id) => targets.has(id));
+      if (actual.length !== expected.length || actual.some((id, index) => id !== expected[index]))
+        conversionError(
+          'GUI_BINDING_INCOMPLETE',
+          'The recovered GUI folders change the order of dependent global initializers',
+          { startupTargets: initialization.declarationOrderedTargets, expected, actual },
+        );
+    }
     assertGuiBindingsComplete(
       elements,
       libId,

@@ -3235,7 +3235,7 @@ function orderedCustomScripts(library) {
 
 /** XML element sorting must not reorder declaration-time initialization. */
 
-function orderedVariables(library) {
+export function orderedVariables(library) {
   const result = [],
     visited = new Set();
 
