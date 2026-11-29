@@ -17,7 +17,7 @@ import {
 import { discoverDefaults } from './defaults.js';
 import { listFiles, filePlaces } from './files.js';
 import { createPreferenceStore } from './preferences.js';
-import { readMarkupPage } from './markup-preview.js';
+import { readMarkupPage, readMarkupSummary } from './markup-preview.js';
 import { openLargeMarkupTree } from './large-markup-tree.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -37,6 +37,7 @@ let inspecting = false;
 let inspectedPackage: string | undefined;
 let artifacts = new Map<string, string>();
 let markupTree: { key: string; read: ReturnType<typeof openLargeMarkupTree> } | undefined;
+let markupSummary: { key: string; read: ReturnType<typeof readMarkupSummary> } | undefined;
 let progressTail = '';
 const log = (chunk: string) => {
   state.log = (state.log + chunk).slice(-limit);
@@ -542,12 +543,25 @@ const server = http.createServer(async (req, res) => {
         const actual = await resolveArtifact(artifactId);
         const download = url.pathname === '/api/download';
         const markup = path.basename(actual).toLowerCase() === 'triggers';
-        if (!download && markup && url.searchParams.get('format') === 'markup-page')
+        const format = url.searchParams.get('format');
+        if (!download && markup && format === 'markup-page')
           return json(
             res,
             await readMarkupPage(actual, Number(url.searchParams.get('offset') ?? 0)),
           );
-        if (!download && markup && url.searchParams.get('format') === 'markup-tree') {
+        if (!download && markup && format === 'markup-summary') {
+          const stat = await fs.stat(actual);
+          const key = JSON.stringify([actual, stat.size, stat.mtimeMs, stat.ctimeMs]);
+          if (markupSummary?.key !== key) {
+            const read = readMarkupSummary(actual).catch((error) => {
+              if (markupSummary?.read === read) markupSummary = undefined;
+              throw error;
+            });
+            markupSummary = { key, read };
+          }
+          return json(res, await markupSummary.read);
+        }
+        if (!download && markup && format === 'markup-tree') {
           const stat = await fs.stat(actual);
           const key = JSON.stringify([actual, stat.size, stat.mtimeMs]);
           if (markupTree?.key !== key) {
@@ -575,7 +589,7 @@ const server = http.createServer(async (req, res) => {
           });
           return json(res, read(url.searchParams.get('node') ?? 'root'));
         }
-        const rawText = markup && url.searchParams.get('format') === 'text';
+        const rawText = markup && format === 'text';
         const maxBytes = markup ? triggerPreviewLimit : 16 * 1024 ** 2;
         if (!download && (await fs.stat(actual)).size > maxBytes)
           throw Error('Artifact exceeds preview limit; open it from the output folder.');

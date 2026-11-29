@@ -73,10 +73,10 @@ or license issuer is shipped.
   in both code panes. Search remains open while selecting a result.
 - Search and hierarchy are movable nonmodal inspectors. Escape and Close dismiss
   them. Settings also closes on its dimmed backdrop.
-- Code panes retain the complete, read-only recovery inputs with line counts,
-  synchronized line gutters and visible-line syntax coloring. Source text is
-  inserted as text nodes, never interpreted as HTML. Editing input without
-  preparing and verifying that edit would misrepresent the recovery baseline.
+- Code panes are read-only and use synchronized line gutters and visible-line
+  syntax coloring. Large recovered XML is shown one page at a time, with the
+  total pages, total lines and original line numbers. Search covers the current
+  page of paged XML. **Export File** downloads the full XML.
 
 ## Local libraries
 

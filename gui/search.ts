@@ -8,6 +8,7 @@ export function createEditorSearch() {
   let searchedQuery = '';
   let selected = -1,
     timer: ReturnType<typeof setTimeout>;
+  const documentLine = (line: number) => line + Number(target.dataset.lineOffset ?? 0);
   function jump(index: number) {
     if (!matches.length) return;
     selected = (index + matches.length) % matches.length;
@@ -17,7 +18,7 @@ export function createEditorSearch() {
     target.scrollTop = Math.max(0, (match.line - 1) * 19 - target.clientHeight / 2);
     target.dispatchEvent(new Event('scroll'));
     el('searchStatus').textContent =
-      `${selected + 1} of ${matches.length.toLocaleString()} matches · Line ${match.line}`;
+      `${selected + 1} of ${matches.length.toLocaleString()} matches · Line ${documentLine(match.line)}`;
     for (const row of el('searchResults').querySelectorAll<HTMLButtonElement>('button'))
       row.setAttribute('aria-pressed', String(Number(row.dataset.index) === selected));
   }
@@ -26,6 +27,12 @@ export function createEditorSearch() {
     selected = -1;
     const text = target.value,
       needle = query.value;
+    el('searchTitle').textContent =
+      target.id === 'source'
+        ? 'Search Galaxy Source'
+        : target.dataset.paged === 'true'
+          ? 'Search Trigger Markup (current page)'
+          : 'Search Trigger Markup';
     searchedQuery = needle;
     const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
     let start = 0,
@@ -56,7 +63,7 @@ export function createEditorSearch() {
     for (const [index, match] of matches.slice(0, 1000).entries()) {
       const row = document.createElement('button');
       row.dataset.index = String(index);
-      row.textContent = `Line ${match.line}  #${index + 1}    ${match.snippet}`;
+      row.textContent = `Line ${documentLine(match.line)}  #${index + 1}    ${match.snippet}`;
       row.onclick = () => jump(index);
       el('searchResults').append(row);
     }
@@ -68,8 +75,6 @@ export function createEditorSearch() {
   }
   function open(editor: HTMLTextAreaElement) {
     target = editor;
-    el('searchTitle').textContent =
-      'Search ' + (editor.id === 'markup' ? 'Trigger Markup' : 'Galaxy Source');
     if (!dialog.open) dialog.show();
     if (editor.selectionEnd > editor.selectionStart)
       query.value = editor.value.slice(editor.selectionStart, editor.selectionEnd);

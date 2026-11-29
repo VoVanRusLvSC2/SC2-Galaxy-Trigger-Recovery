@@ -16,6 +16,7 @@ import type {
   AttributePreview,
   DocumentPreview,
   MarkupPage,
+  MarkupSummary,
   MarkupTreeRow,
 } from './contracts.js';
 
@@ -32,14 +33,17 @@ let shownResult = '';
 let originalMarkupText = '';
 let markupRequest = '';
 let markupPageRequest = 0;
+type MarkupPosition = { offset: number; lineOffset: number };
 let markupPage:
   | {
       artifact: Artifact;
-      offsets: number[];
+      output: string | undefined;
+      positions: MarkupPosition[];
       index: number;
-      next: number | null;
+      next: MarkupPosition | null;
       paged: boolean;
       remoteTree: boolean;
+      summary?: MarkupSummary;
     }
   | undefined;
 let attributesRequest = 0;
@@ -80,16 +84,18 @@ const { choosePath, cancel: finishPicker } = createFilePicker(api);
 const settingsView = createSettingsView(api, choosePath);
 const updateCodeView = createCodeViews();
 
-function metrics(target: 'markup' | 'source', text: string) {
+function metrics(target: 'markup' | 'source', text: string, lineOffset = 0, paged = false) {
   const editor = element<HTMLTextAreaElement>(target);
   editor.value = text;
+  editor.dataset.lineOffset = String(lineOffset);
+  editor.dataset.paged = String(paged);
   editor.dispatchEvent(new Event('documentchange'));
   const normalized = editor.value;
   const count = updateCodeView(target, normalized);
   const lines = normalized ? count - Number(normalized.endsWith('\n')) : 0;
   // The final empty editor row needs a gutter even though it is not a source line.
   element(target + 'Lines').textContent = Array.from({ length: count }, (_, i) =>
-    String(i + 1),
+    paged && i >= lines ? '' : String(lineOffset + i + 1),
   ).join('\n');
   element(target + 'Metric').textContent = `${lines.toLocaleString()} lines`;
   element(target + 'Metric').title = `${text.length.toLocaleString()} characters`;
@@ -99,6 +105,7 @@ function metrics(target: 'markup' | 'source', text: string) {
     element<HTMLButtonElement>('exportFile').disabled = !text;
     element<HTMLButtonElement>('treeButton').disabled = !text;
   }
+  return { lines, nextLineOffset: lineOffset + count - 1 };
 }
 async function inspectMap(file: string) {
   if (!file) return;
@@ -107,6 +114,8 @@ async function inspectMap(file: string) {
   markupPageRequest++;
   markupPage = undefined;
   element('markupPages').hidden = true;
+  element('markupPreviewNote').hidden = true;
+  metrics('markup', '');
   attributesRequest++;
   canRepairGalaxyCopy = false;
   inspectingMap = true;
@@ -215,34 +224,61 @@ async function artifactText(artifact: Artifact) {
     ? (await response(route + '&format=text')).text()
     : (await api<{ text: string }>(route)).text;
 }
-async function openMarkupPage(artifact: Artifact, offsets = [0], index = 0) {
+async function openMarkupPage(
+  artifact: Artifact,
+  positions: MarkupPosition[] = [{ offset: 0, lineOffset: 0 }],
+  index = 0,
+) {
   const request = ++markupPageRequest;
   const output = snapshot.output;
-  const route =
-    'artifact?id=' +
-    encodeURIComponent(artifact.id) +
-    '&format=markup-page&offset=' +
-    offsets[index];
-  const page = await api<MarkupPage>(route);
+  const route = 'artifact?id=' + encodeURIComponent(artifact.id);
+  const { offset, lineOffset } = positions[index]!;
+  const page = await api<MarkupPage>(route + '&format=markup-page&offset=' + offset);
   if (request !== markupPageRequest || output !== snapshot.output) return;
   const paged = page.nextOffset !== null || index > 0;
+  const summary =
+    markupPage?.artifact.id === artifact.id && markupPage.output === output
+      ? markupPage.summary
+      : undefined;
+  const { lines, nextLineOffset } = metrics('markup', page.text, lineOffset, paged);
   markupPage = {
     artifact,
-    offsets,
+    output,
+    positions,
     index,
-    next: page.nextOffset,
+    next: page.nextOffset === null ? null : { offset: page.nextOffset, lineOffset: nextLineOffset },
     paged,
     remoteTree: page.remoteTree,
+    summary,
   };
-  metrics('markup', page.text);
   element<HTMLTextAreaElement>('markup').scrollTop = 0;
   element('markupPages').hidden = !paged;
+  element('markupPreviewNote').hidden = !paged;
   element<HTMLButtonElement>('markupPrevious').disabled = index === 0;
   element<HTMLButtonElement>('markupNext').disabled = page.nextOffset === null;
   if (paged) {
     const metric = element('markupMetric');
-    metric.textContent = `Page ${index + 1} · ${metric.textContent}`;
-    metric.title = `${(page.totalBytes / 1024 ** 2).toFixed(1)} MiB total · Export File downloads the full XML`;
+    const range = `${(lineOffset + 1).toLocaleString()}–${(lineOffset + lines).toLocaleString()}`;
+    const showSummary = (total?: MarkupSummary) => {
+      const pageTotal = total ? ` of ${total.totalPages.toLocaleString()}` : '';
+      const lineTotal = total ? ` of ${total.totalLines.toLocaleString()}` : '';
+      metric.textContent = `Page ${(index + 1).toLocaleString()}${pageTotal} · Lines ${range}${lineTotal}`;
+    };
+    showSummary(summary);
+    metric.title = `${(page.totalBytes / 1024 ** 2).toFixed(1)} MiB of XML`;
+    if (!summary) {
+      const currentPage = markupPage;
+      void api<MarkupSummary>(route + '&format=markup-summary')
+        .then((total) => {
+          if (markupPage !== currentPage || snapshot.output !== output) return;
+          currentPage.summary = total;
+          showSummary(total);
+        })
+        .catch(() => {
+          if (markupPage === currentPage && snapshot.output === output)
+            metric.textContent += ' · Totals unavailable';
+        });
+    }
   }
 }
 async function preview(artifact: Artifact) {
@@ -735,12 +771,14 @@ element('guiTreeMode').onclick = () => void showTree('gui').catch(fail);
 element('galaxyTreeMode').onclick = () => void showTree('galaxy').catch(fail);
 element('markupPrevious').onclick = () => {
   if (markupPage && markupPage.index > 0)
-    void openMarkupPage(markupPage.artifact, markupPage.offsets, markupPage.index - 1).catch(fail);
+    void openMarkupPage(markupPage.artifact, markupPage.positions, markupPage.index - 1).catch(
+      fail,
+    );
 };
 element('markupNext').onclick = () => {
   if (!markupPage || markupPage.next === null) return;
-  const { artifact, offsets, index, next } = markupPage;
-  const pages = [...offsets.slice(0, index + 1), next];
+  const { artifact, positions, index, next } = markupPage;
+  const pages = [...positions.slice(0, index + 1), next];
   void openMarkupPage(artifact, pages, index + 1).catch(fail);
 };
 element('insertTriggers').onclick = () => {

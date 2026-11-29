@@ -9,6 +9,11 @@ export interface MarkupPage {
   remoteTree: boolean;
 }
 
+export interface MarkupSummary {
+  totalLines: number;
+  totalPages: number;
+}
+
 export interface MarkupTreeRow {
   label: string;
   key?: string;

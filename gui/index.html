@@ -50,12 +50,18 @@
           <div class="panel-header">
             <h2>Trigger Markup</h2>
             <span id="markupPages" hidden>
-              <button id="markupPrevious" type="button" aria-label="Previous markup page">‹</button>
-              <button id="markupNext" type="button" aria-label="Next markup page">›</button>
+              <button id="markupPrevious" type="button" aria-label="Previous markup page">
+                Previous
+              </button>
+              <button id="markupNext" type="button" aria-label="Next markup page">Next</button>
             </span>
             <span id="markupMetric" class="metric" aria-live="polite">0 lines</span
             ><button id="searchMarkup">SEARCH</button>
           </div>
+          <p id="markupPreviewNote" hidden>
+            <strong>Paged preview.</strong> The browser shows one page at a time. Export File saves
+            the full XML.
+          </p>
           <div class="code-editor">
             <pre id="markupLines" class="line-gutter" aria-hidden="true">1</pre>
             <textarea
@@ -63,6 +69,7 @@
               readonly
               spellcheck="false"
               aria-label="Trigger Markup"
+              aria-describedby="markupPreviewNote"
               placeholder="Recovered Triggers XML appears here. Existing markup is preserved by default."
             ></textarea>
           </div>

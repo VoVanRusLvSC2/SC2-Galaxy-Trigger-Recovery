@@ -302,8 +302,21 @@ progress::-webkit-progress-value {
   gap: 4px;
 }
 #markupPages button {
-  min-width: 28px;
-  padding-inline: 5px;
+  padding-inline: 8px;
+}
+#markupPages:not([hidden]) + .metric {
+  color: #c5f2da;
+  font-size: 12px;
+  white-space: normal;
+}
+#markupPreviewNote {
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  border-left: 2px solid #67d393;
+  background: #092118;
+  color: #b9e4cc;
+  font-size: 12px;
+  line-height: 1.35;
 }
 .panel-header button {
   min-height: 32px;

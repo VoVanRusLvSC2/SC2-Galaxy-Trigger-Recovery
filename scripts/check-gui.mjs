@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { selectAdapter } from '../gui/dist/adapters.js';
 import { findInstallation } from '../gui/dist/defaults.js';
 import { createPreferenceStore, preferenceDefaults } from '../gui/dist/preferences.js';
-import { readMarkupPage } from '../gui/dist/markup-preview.js';
+import { readMarkupPage, readMarkupSummary } from '../gui/dist/markup-preview.js';
 import { openLargeMarkupTree } from '../gui/dist/large-markup-tree.js';
 import {
   normalizeLibraryRoots,
@@ -213,7 +213,20 @@ try {
   } while (offset !== null);
   assert(pages.length > 1);
   assert.equal(pages.join(''), originalMarkup);
+  assert.deepEqual(await readMarkupSummary(largeMarkup), {
+    totalLines: 3,
+    totalPages: pages.length,
+  });
   await assert.rejects(() => readMarkupPage(largeMarkup, -1), /offset/u);
+  const boundaryMarkup = 'a'.repeat(1024 ** 2 - 1) + '\r\nsecond\rthird';
+  await fs.writeFile(largeMarkup, boundaryMarkup);
+  const firstPage = await readMarkupPage(largeMarkup, 0);
+  assert(!firstPage.text.endsWith('\r'), 'A page must not split a CRLF pair');
+  assert.equal(
+    firstPage.text + (await readMarkupPage(largeMarkup, firstPage.nextOffset)).text,
+    boundaryMarkup,
+  );
+  assert.deepEqual(await readMarkupSummary(largeMarkup), { totalLines: 3, totalPages: 2 });
   const treeMarkup = path.join(temporary, 'TreeTriggers');
   await fs.writeFile(
     treeMarkup,
