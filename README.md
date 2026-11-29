@@ -27,14 +27,14 @@ config:
     padding: 10
     wrappingWidth: 200
 ---
-flowchart RL
+flowchart TB
     accTitle: StarCraft II trigger recovery pipeline
     accDescr: Follow a map or mod from Galaxy parsing and symbol resolution through GUI reconstruction, including the Full GUI path for source-only packages, to archive verification and separate SC2 Editor checks.
 
+    resources["Installed SC2 or Standalone data<br/>Map-owned libraries and matching local mods"] --> resolve
     entry["1. Open a .SC2Map or .SC2Mod<br/>Windows app or recover CLI"] --> job["Create an isolated job<br/>Record the source archive hash"]
     job --> components["Read selected components<br/>Galaxy, Triggers XML, strings and Attributes"]
     components --> resolve["Resolve declared dependencies<br/>and nested Galaxy includes"]
-    resources["Installed SC2 or Standalone data<br/>Map-owned libraries and matching local mods"] --> resolve
     resolve --> coverage{"Dependencies<br/>resolved?"}
     coverage -->|Prepared inputs| source
     coverage -->|Missing| draft["Try partial recovery<br/>Report missing packages and symbols<br/>Offer a draft or XML when available"]
@@ -44,11 +44,11 @@ flowchart RL
     parse -->|Syntax errors| diagnostics["Report source locations<br/>in SOURCE_DIAGNOSTICS.json"]
     symbols --> program["Build the typed program model<br/>Call relationships, control flow, events and startup"]
 
-    program --> binding
     catalog["Resolved library declarations<br/>and native GUI definitions"] --> binding["3. Bind Galaxy to GUI<br/>Library and element IDs,<br/>parameters and presets"]
-    binding --> lowering["Apply guarded transformations<br/>for supported GUI patterns"]
     program --> attributes
     evidence["Attributes, localized strings<br/>and optional verified evidence"] --> attributes["Trace map attribute queries<br/>to the corresponding map data"]
+    program --> binding
+    binding --> lowering["Apply guarded transformations<br/>for supported GUI patterns"]
     lowering --> policy["Apply recovery policy<br/>Preserve Source or Full GUI"]
     attributes --> policy
     authored["Index existing Triggers XML<br/>Element IDs, folders, Custom Script and libraries"] --> route
