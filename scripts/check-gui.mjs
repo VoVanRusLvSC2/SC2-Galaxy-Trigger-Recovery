@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { unzipSync } from 'fflate';
 import { selectAdapter } from '../gui/dist/adapters.js';
 import { findInstallation } from '../gui/dist/defaults.js';
 import { createPreferenceStore, preferenceDefaults } from '../gui/dist/preferences.js';
@@ -143,6 +144,7 @@ try {
   const token = html.match(/name="session-token" content="([a-f0-9]+)"/u)?.[1];
   assert(token && token.length === 64);
   assert.equal((await fetch(url + '/api/state')).status, 403);
+  assert.equal((await fetch(url + '/api/trigger-bundle')).status, 403);
   assert.equal(
     (
       await fetch(url + '/api/state', {
@@ -263,12 +265,25 @@ try {
   const modMarkup = '<TriggerData><Root/><Library Id="A1234567"><Root/></Library></TriggerData>';
   const modBody = 'void libA1234567_InitLib() {}\r\n';
   const modHeader = 'include "TriggerLibs/NativeLib"\r\n';
+  const modNames = {
+    'enUS.SC2Data/LocalizedData/TriggerStrings.txt': Buffer.from(
+      '\ufeffTrigger/Name/lib_A1234567_00000001=Lightning Trigger\r\n',
+    ),
+    'ruRU.SC2Data/LocalizedData/TriggerStrings.txt': Buffer.from(
+      'Trigger/Name/lib_A1234567_00000001=Триггер молнии\n',
+    ),
+  };
   await fs.writeFile(
     packedMod,
     encodeFreshMpq([
       { path: 'Triggers', bytes: Buffer.from(modMarkup) },
       { path: 'Base.SC2Data/LibA1234567_h.galaxy', bytes: Buffer.from(modHeader) },
       { path: 'Base.SC2Data/LibA1234567.galaxy', bytes: Buffer.from(modBody) },
+      ...Object.entries(modNames).map(([path, bytes]) => ({ path, bytes })),
+      {
+        path: 'enUS.SC2Data/LocalizedData/GameStrings.txt',
+        bytes: Buffer.from('DocInfo/Name=Mod name\n'),
+      },
     ]),
   );
   const beforePreview = await fs.readFile(packedMod);
@@ -295,6 +310,15 @@ try {
   const modPreview = await api('inspect', { adapter: 'sc2', path: packedMod });
   assert.equal(modPreview.status, 200);
   assert.equal(modPreview.value.markup, modMarkup);
+  const zip = await fetch(url + '/api/trigger-bundle', { headers: { 'X-Recovery-Token': token } });
+  assert.equal(zip.status, 200);
+  assert.equal(zip.headers.get('content-type'), 'application/zip');
+  const exported = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  assert.deepEqual(Object.keys(exported).sort(), ['Triggers', ...Object.keys(modNames)].sort());
+  assert.deepEqual(Buffer.from(exported.Triggers), Buffer.from(modMarkup));
+  for (const [name, bytes] of Object.entries(modNames))
+    assert.deepEqual(Buffer.from(exported[name]), bytes);
+  assert.equal((await api('trigger-bundle?id=../../package.json')).status, 400);
   assert.equal(
     modPreview.value.source,
     modBody,
@@ -318,6 +342,9 @@ try {
   const folderPreview = await api('inspect', { adapter: 'sc2', path: componentMod });
   assert.equal(folderPreview.status, 200);
   assert.equal(folderPreview.value.markup, modMarkup);
+  const missingNames = await api('trigger-bundle');
+  assert.equal(missingNames.status, 400);
+  assert.match(missingNames.value.error, /No matching TriggerStrings/);
   assert.equal(folderPreview.value.source, modBody);
   assert.equal(folderPreview.value.canRecover, true, 'A missing header must not disable Generate');
   const wrapper = path.join(temporary, 'Wrapped.SC2Mod');

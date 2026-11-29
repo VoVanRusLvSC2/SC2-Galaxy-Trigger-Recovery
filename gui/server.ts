@@ -19,6 +19,12 @@ import { listFiles, filePlaces } from './files.js';
 import { createPreferenceStore } from './preferences.js';
 import { readMarkupPage, readMarkupSummary } from './markup-preview.js';
 import { openLargeMarkupTree } from './large-markup-tree.js';
+import {
+  readExportFile,
+  triggerFilesFromOutput,
+  triggerFilesFromPackage,
+  zipTriggerFiles,
+} from './trigger-export.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const assets = path.join(root, 'gui');
@@ -203,6 +209,40 @@ async function resolveArtifact(id: string) {
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative))
     throw Error('Artifact escaped output.');
   return actual;
+}
+
+async function exportTriggerBundle(id: string | null) {
+  if (worker || starting || inspecting)
+    throw Error('Finish the active operation before exporting.');
+  const current = state;
+  if (id === null) {
+    if (!inspectedPackage) throw Error('Open a map or mod before exporting.');
+    return zipTriggerFiles(await triggerFilesFromPackage(inspectedPackage));
+  }
+
+  const artifact = current.artifacts.find((item) => item.id === id && item.kind === 'markup');
+  if (!artifact) throw Error('Unknown Triggers artifact.');
+  const markupPath = await resolveArtifact(artifact.id);
+  const markup = await readExportFile(markupPath);
+  const folder = path.posix.dirname(artifact.title);
+  const candidateFolder = folder.endsWith('/components') ? path.posix.dirname(folder) : folder;
+  const archive = current.artifacts.find((item) => {
+    if (item.kind !== 'archive') return false;
+    const archiveFolder = path.posix.dirname(item.title);
+    return (
+      archiveFolder === candidateFolder ||
+      (folder === 'candidates/recovered' && archiveFolder === `${folder}/DRAFT`)
+    );
+  });
+  // Labels come from the same variant. A different Triggers file can reuse the same IDs.
+  const packed =
+    archive && (await triggerFilesFromPackage(await resolveArtifact(archive.id), markup));
+  const files =
+    packed && Object.keys(packed).length > 1
+      ? packed
+      : await triggerFilesFromOutput(markupPath, markup);
+  if (state !== current) throw Error('The recovery output changed. Open Export File again.');
+  return zipTriggerFiles(files);
 }
 
 let galaxyWorkspace: { output: string; value: Promise<unknown> } | undefined;
@@ -559,6 +599,16 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && url.pathname === '/api/galaxy-workspace')
         return json(res, await allGalaxySources());
+      if (req.method === 'GET' && url.pathname === '/api/trigger-bundle') {
+        const bytes = await exportTriggerBundle(url.searchParams.get('id'));
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Length': bytes.byteLength,
+          'Cache-Control': 'no-store',
+        });
+        res.end(bytes);
+        return;
+      }
       if (req.method === 'GET' && ['/api/artifact', '/api/download'].includes(url.pathname)) {
         const artifactId = url.searchParams.get('id') ?? '';
         const actual = await resolveArtifact(artifactId);

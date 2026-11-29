@@ -792,25 +792,59 @@ element('insertTriggers').onclick = () => {
     )
     .catch(fail);
 };
-element('exportFile').onclick = () => show('exportDialog');
-element<HTMLFormElement>('exportForm').onsubmit = (event) => {
+const exportXmlOption = element('exportXmlOption');
+const resetExportTooltip = () => delete exportXmlOption.dataset.tooltipDismissed;
+exportXmlOption.addEventListener('pointerenter', resetExportTooltip);
+exportXmlOption.addEventListener('focusin', resetExportTooltip);
+element('exportDialog').addEventListener('keydown', (event) => {
+  if (
+    event.key === 'Escape' &&
+    getComputedStyle(element('exportXmlTooltip')).visibility === 'visible'
+  ) {
+    event.preventDefault();
+    exportXmlOption.dataset.tooltipDismissed = '';
+  }
+});
+element('exportFile').onclick = () => {
+  resetExportTooltip();
+  element('exportStatus').hidden = true;
+  show('exportDialog');
+};
+element<HTMLFormElement>('exportForm').onsubmit = async (event) => {
   event.preventDefault();
+  const fields = element<HTMLFieldSetElement>('exportFields');
+  if (fields.disabled) return;
+  const status = element('exportStatus');
   const name = element<HTMLInputElement>('exportName').value.trim();
+  status.hidden = false;
   if (!name || /[<>:"/\\|?*\x00-\x1f]/.test(name) || name === '.' || name === '..') {
-    notice('Enter a file name without path separators.');
+    status.textContent = 'Enter a file name without path separators.';
     return;
   }
-  const text = originalMarkupText;
   const artifact = markupPage?.artifact;
-  element<HTMLDialogElement>('exportDialog').close();
-  element<HTMLButtonElement>('exportFile').focus();
-  if (artifact) {
-    void downloadArtifact(artifact, name).catch(fail);
-    return;
+  const dialog = element<HTMLDialogElement>('exportDialog');
+  const bundle = event.submitter?.id === 'exportBundle';
+  fields.disabled = true;
+  status.textContent = bundle ? 'Preparing XML and names…' : 'Preparing XML…';
+  try {
+    if (bundle) {
+      const query = artifact ? '?id=' + encodeURIComponent(artifact.id) : '';
+      const file = await (await response('trigger-bundle' + query)).blob();
+      if (!dialog.open) return;
+      download(file, /\.zip$/iu.test(name) ? name : name + '.zip');
+      notice('Downloaded Triggers XML and matching name files.');
+    } else if (artifact) {
+      await downloadArtifact(artifact, name);
+    } else {
+      download(new Blob([originalMarkupText], { type: 'application/xml' }), name);
+    }
+    dialog.close();
+    element<HTMLButtonElement>('exportFile').focus();
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    fields.disabled = false;
   }
-  requestAnimationFrame(() => {
-    setTimeout(() => download(new Blob([text], { type: 'application/xml' }), name), 0);
-  });
 };
 element('cancel').onclick = () => {
   if (opening) {

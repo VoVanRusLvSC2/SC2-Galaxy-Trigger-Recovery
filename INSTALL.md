@@ -78,8 +78,9 @@ Use **DOWNLOAD DRAFT** for a packed archive whose validation did not finish, or
 The Windows application includes the original hash-verified strict benchmark and
 enables it by default. It detects StarCraft II automatically; normally you only
 select a map, choose **GENERATE TRIGGERS**, then **INSERT TRIGGERS INTO MAP** to
-download a copy with Triggers embedded. **EXPORT FILE** saves standalone Triggers
-XML. Settings provides manual overrides under **Advanced settings**. The in-app chooser selects one
+download a copy with Triggers embedded. For manual insertion, use **EXPORT FILE → EXPORT XML + NAMES (ZIP)**
+and copy the files to the matching paths in the map. **EXPORT XML ONLY** downloads the markup by itself.
+Settings provides manual overrides under **Advanced settings**. The in-app chooser selects one
 `.SC2Map` or `.SC2Mod` package, never a game folder, and supports Cancel and Escape. Generation is
 available after a map or mod opens successfully. Settings contains no generation action.
 **Recover attributes when available** defaults on; disabling it preserves existing

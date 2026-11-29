@@ -353,11 +353,29 @@
         <button data-close="exportDialog" aria-label="Close export">X</button>
       </div>
       <form id="exportForm">
-        <label for="exportName">File name</label
-        ><input id="exportName" value="Triggers" required maxlength="200" />
-        <p>Export the complete Triggers XML. Your browser chooses the download location.</p>
-        <button type="submit">EXPORT</button
-        ><button type="button" data-close="exportDialog">CANCEL</button>
+        <fieldset id="exportFields">
+          <label for="exportName">File name</label>
+          <input id="exportName" value="Triggers" required maxlength="200" />
+          <p>For manual insertion, use the ZIP to keep trigger, function and variable names.</p>
+          <p>
+            Copy <code>Triggers</code> to the map root and keep the locale folders as shown in the
+            ZIP. If it contains a single <code>TriggerStrings.txt</code> at the root, place it in
+            your map's locale folder under <code>LocalizedData</code>.
+          </p>
+          <div class="search-actions">
+            <button id="exportBundle" type="submit">EXPORT XML + NAMES (ZIP)</button>
+            <div class="export-xml-option" id="exportXmlOption">
+              <button type="submit" aria-describedby="exportXmlTooltip">EXPORT XML ONLY</button>
+              <div class="export-xml-tooltip" id="exportXmlTooltip" role="tooltip">
+                <strong>Localized names may be lost</strong>
+                Manual insertion needs the matching <code>TriggerStrings.txt</code> files for
+                trigger, function and variable names. This export contains only the XML.
+              </div>
+            </div>
+            <button type="button" data-close="exportDialog">CANCEL</button>
+          </div>
+        </fieldset>
+        <p id="exportStatus" role="status" hidden></p>
       </form>
     </dialog>
   </body>

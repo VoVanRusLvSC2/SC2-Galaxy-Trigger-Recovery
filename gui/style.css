@@ -1035,6 +1035,55 @@ summary {
 .search-actions button {
   flex: 1;
 }
+.export-xml-option {
+  position: relative;
+  display: flex;
+  flex: 1;
+}
+.export-xml-tooltip {
+  --tooltip-edge: #c08c49;
+  --tooltip-panel: #131b14;
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  width: min(330px, 70vw);
+  padding: 10px 12px;
+  transform: translateX(-50%);
+  visibility: hidden;
+  color: #e0e9df;
+  border: 1px solid var(--tooltip-edge);
+  background: var(--tooltip-panel);
+  box-shadow: 0 3px 12px #000a;
+}
+.export-xml-tooltip strong {
+  display: block;
+  margin-bottom: 3px;
+  color: #ffd699;
+}
+.export-xml-tooltip::before {
+  content: '';
+  position: absolute;
+  top: 100%;
+  inset-inline: 0;
+  height: 8px;
+}
+.export-xml-tooltip::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  rotate: 45deg;
+  border-right: 1px solid var(--tooltip-edge);
+  border-bottom: 1px solid var(--tooltip-edge);
+  background: var(--tooltip-panel);
+}
+.export-xml-option:not([data-tooltip-dismissed]):is(:hover, :has(button:focus-visible))
+  .export-xml-tooltip {
+  visibility: visible;
+}
 .library-row {
   display: flex;
   align-items: center;

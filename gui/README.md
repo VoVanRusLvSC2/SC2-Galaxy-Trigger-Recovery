@@ -33,8 +33,10 @@ server; closing the browser tab alone does not stop an active recovery.
    If recovery stops during validation, **DOWNLOAD DRAFT** saves a packed draft
    with embedded triggers. If only the recovered XML is available, use
    **DOWNLOAD TRIGGERS XML**.
-4. **EXPORT FILE** exports complete standalone Triggers XML with a file-name
-   prompt. It is available as soon as markup is loaded.
+4. **EXPORT FILE** offers **EXPORT XML + NAMES (ZIP)** or **EXPORT XML ONLY**.
+   For manual insertion, extract `Triggers` to the package root and each
+   `TriggerStrings.txt` to its locale's `LocalizedData` folder. A preview ZIP
+   with a single unassigned `TriggerStrings.txt` puts that file at the ZIP root.
 
 **GEN INFO** contains live activity, qualified verdicts, artifacts and optional
 JSON evidence. A generated candidate or diagnostic preview is not automatically
