@@ -15,7 +15,7 @@ To rebuild GUI from Galaxy in a map or mod that lacks `Triggers`, enable **Setti
 
 ## How recovery works
 
-Follow the connected pipeline from `MapScript.galaxy` to editable triggers and a recovered `.SC2Map`. Mod recovery uses the same converter for library header and body pairs. See [mod recovery](MOD_RECOVERY_STATUS.md).
+Follow one pipeline from Galaxy in a `.SC2Map` or `.SC2Mod` to editable triggers and a recovered package. See [mod recovery](MOD_RECOVERY_STATUS.md) for library-specific evidence.
 
 ```mermaid
 ---
@@ -29,53 +29,50 @@ config:
 ---
 flowchart TB
     accTitle: StarCraft II trigger recovery pipeline
-    accDescr: Follow a map from source preparation through Galaxy parsing, symbol and library resolution, GUI reconstruction, archive verification, and optional SC2 Editor checks.
+    accDescr: Prepare a map or mod, build the Galaxy AST and resolve dependencies, recover editable GUI with localized source folders, then verify and download a separate package.
 
-    entry["1. Open an original .SC2Map<br/>Windows app or recover CLI"] --> job["Create an isolated job<br/>Record the source map hash"]
-    job --> components["Read selected components<br/>Galaxy, Triggers XML, strings and Attributes"]
-    components --> resolve["Resolve declared dependencies<br/>and nested Galaxy includes"]
-    resources["Installed SC2 or Standalone data<br/>Map-owned libraries and matching local mods"] --> resolve
-    resolve --> coverage{"Dependencies<br/>resolved?"}
-    coverage -->|Prepared inputs| source
-    coverage -->|Missing| draft["Try partial recovery<br/>Report missing packages and symbols<br/>Offer a draft or XML when available"]
+    subgraph intake["1 · Open and prepare"]
+        direction LR
+        entry[".SC2Map or .SC2Mod<br/>Windows app or recover CLI"] --> components["Hash the read-only source<br/>Read Galaxy, Triggers, strings and Attributes"]
+        components --> coverage{"Resolve dependencies<br/>and nested includes"}
+        resources["Installed SC2 or pinned Standalone data<br/>Matching local packages in Libraries"] --> coverage
+        coverage -->|Missing| draft["Report missing packages and symbols<br/>Try partial recovery and offer a draft"]
+    end
 
-    source["MapScript.galaxy<br/>and map-owned scripts"] --> parse["2. Build the Galaxy AST<br/>Declarations, expressions and statements"]
-    parse --> symbols["Resolve names and types<br/>Track scopes, owners and library references"]
-    parse -->|Syntax errors| diagnostics["Report source locations<br/>in SOURCE_DIAGNOSTICS.json"]
-    symbols --> program["Build the typed program model<br/>Call relationships, control flow, events and startup"]
+    subgraph analysis["2 · Build the Galaxy AST and resolve references"]
+        direction LR
+        source["MapScript.galaxy and owned scripts<br/>Mod library headers and bodies when present"] --> parse["Parse declarations,<br/>expressions and statements"]
+        parse --> symbols["Resolve names, types and ownership<br/>Follow cross-file calls and library references"]
+        symbols --> program["Build the typed program model<br/>Control flow, events and startup"]
+        parse -->|Syntax errors| diagnostics["Report source locations<br/>in SOURCE_DIAGNOSTICS.json"]
+    end
 
-    program --> binding
-    catalog["Resolved library declarations<br/>and native GUI definitions"] --> binding["3. Bind Galaxy to GUI<br/>Library and element IDs,<br/>parameters and presets"]
-    binding --> lowering["Apply guarded transformations<br/>for supported GUI patterns"]
-    program --> attributes
-    evidence["Attributes, localized strings<br/>and optional verified evidence"] --> attributes["Trace map attribute queries<br/>to the corresponding map data"]
-    lowering --> policy["Apply recovery policy<br/>Preserve Source or Full GUI"]
-    attributes --> policy
-    authored["Index existing Triggers XML<br/>Element IDs, folders, Custom Script and libraries"] --> route
-    policy --> route{"Authored GUI state<br/>and source changes?"}
-    route -->|Absent or empty| fresh["Build a new trigger tree"]
-    route -->|Matches Galaxy| preserve["Retain authored markup<br/>and element identities"]
-    route -->|Supported changes| complete["Update affected elements<br/>Keep the surrounding tree"]
-    fresh --> assembled["Recovered components<br/>Triggers XML, strings and applicable attributes"]
-    preserve --> assembled
-    complete --> assembled
+    subgraph recovery["3 · Recover editable GUI"]
+        direction LR
+        binding["Match library and element IDs<br/>Bind parameters, presets and GUI patterns"] --> route{"Existing Triggers<br/>and selected mode"}
+        route -->|Usable authored GUI| preserve["Retain or update authored elements<br/>Keep element IDs and existing folders"]
+        route -->|GUI absent or empty| fresh["Build a new editable trigger tree"]
+        route -->|Full GUI · embedded mod scripts| full["Recover supported functions, variables,<br/>structures and trigger registrations"]
+        full --> folders["Follow project directories<br/>One folder per contributing .galaxy file<br/>Group shared definitions without empty folders"]
+        preserve --> assembled["Recovered Triggers XML<br/>Keep existing translations<br/>New mod folder labels in 13 locales"]
+        fresh --> assembled
+        folders -->|Recovered symbols checked against Galaxy| assembled
+        attributes["Map attributes and localized strings<br/>Trace Galaxy queries to verified map data"] -->|Applicable map attributes| assembled
+    end
 
-    assembled --> pack
-    assembled --> xml["Download editable<br/>Triggers XML when available"]
-    pack["4. Pack a separate map<br/>Verify preserved archive payloads"] --> reopen["Reopen the packed map<br/>Read back its actual components"]
-    reopen --> generate["Regenerate Galaxy from packed GUI<br/>using matching library metadata"]
-    generate --> compare["Compare with original Galaxy<br/>Check types, calls, events and startup"]
-    reopen --> checks["Check GUI references,<br/>attribute bindings and archive contents"]
-    compare --> benchmark["Run the strict benchmark<br/>where applicable"]
-    benchmark --> verdict{"Offline verdict"}
-    checks --> verdict
-    verdict -->|Static match| match["Static checks matched<br/>Editor verification pending"]
-    verdict -->|Review| review["Differences or missing proof<br/>Editor verification pending"]
-    verdict -->|Failure| failure["Report diagnostics<br/>Offer a draft if available"]
-    match --> recovered["Download recovered .SC2Map<br/>Inspect RESULT.json and evidence"]
-    review --> recovered
+    subgraph verification["4 · Verify the result and download"]
+        direction LR
+        pack["Pack and reopen a separate map or mod<br/>Check preserved archive payloads"] --> generate["Recheck packed GUI where applicable<br/>Compare types, calls, events and startup"]
+        generate --> verdict{"Strict benchmark<br/>and offline verdict"}
+        verdict -->|Static match or review| recovered["Download the recovered map or mod<br/>Inspect RESULT.json and evidence"]
+        verdict -->|Failure| failure["Report diagnostics<br/>Offer a draft if available"]
+        recovered -.-> editor["Compile in StarCraft II Editor<br/>Export Galaxy for separate comparison"]
+    end
 
-    recovered -.-> editor["Compile in StarCraft II Editor<br/>and export Editor-generated Galaxy<br/>for separate comparison"]
+    intake -->|Prepared inputs| analysis
+    analysis -->|Parsed and resolved Galaxy| recovery
+    recovery -->|Recovered components| verification
+    recovery --> xml["Download editable<br/>Triggers XML when available"]
 
     classDef stage fill:#dce9fd,stroke:#4d6b9b,stroke-width:2px,color:#172d50;
     classDef input fill:#e7eefb,stroke:#4d6b9b,color:#172d50;
@@ -85,15 +82,15 @@ flowchart TB
     classDef error fill:#fce4e4,stroke:#ac5858,color:#622424;
     classDef editorStep fill:#eee7fc,stroke:#7760a8,color:#3b2c5a;
     class entry,parse,binding,pack stage;
-    class resources,source,catalog,evidence,authored input;
-    class job,components,resolve,coverage,symbols,program,lowering,attributes,policy,route,reopen,generate,compare,checks,benchmark,verdict process;
-    class fresh,preserve,complete,assembled,xml,match,recovered output;
-    class draft,review review;
+    class resources,source input;
+    class components,coverage,symbols,program,attributes,route,generate,verdict process;
+    class fresh,preserve,full,folders,assembled,xml,recovered output;
+    class draft review;
     class diagnostics,failure error;
     class editor editorStep;
 ```
 
-Preserve Source retains authored Custom Script and separate libraries where possible. Full GUI also tries to reconstruct supported functions and variables from embedded Galaxy libraries. Names, comments and folder information missing from all available inputs may be unrecoverable.
+Preserve Source retains authored Custom Script and separate libraries where possible. The **Recover Galaxy as editable GUI elements** option also processes embedded Galaxy in mods without authored GUI. Folder names follow the source paths, and new labels use Galaxy identifiers when the source has no translation.
 
 The source archive stays read-only. The dashed arrow marks the separate Editor check. See [architecture](ARCHITECTURE.md#conversion-flow) for the verification boundaries.
 
