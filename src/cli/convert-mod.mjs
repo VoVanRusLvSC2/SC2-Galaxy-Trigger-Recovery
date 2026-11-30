@@ -17,6 +17,8 @@ import {
 import { openPinnedUserOracle } from '../verification/pinned-user-oracle.mjs';
 import { verifyComponentSource, openSc2Package } from './sc2-package.mjs';
 import { writePackageCandidate } from './package-candidate.mjs';
+import { projectEmbeddedMapStartup } from './embedded-map-startup.mjs';
+import { parseGalaxySource } from '../conversion/partition-declaration-identity/galaxy-to-trigger.mjs';
 import {
   mergeLibrary,
   mergeStringTable,
@@ -184,12 +186,27 @@ try {
   const guiRecoveryMode = previewEmbedded ? 'preserve-source' : row.guiRecoveryMode;
   for (const [index, unit] of units.entries()) {
     progress('Recovering library ' + unit.libraryId, 25 + Math.floor((45 * index) / units.length));
+    const script = await component(unit.body);
+    const header = await component(unit.header);
+    const embeddedStartup =
+      map &&
+      !header &&
+      projectEmbeddedMapStartup({
+        script,
+        xml: originalXml,
+        parseGalaxy: parseGalaxySource,
+        parseXml: xmlTree,
+      });
+    if (embeddedStartup) {
+      result.embeddedMapStartup = embeddedStartup.proof;
+      await save(path.join(row.job, 'EMBEDDED_MAP_STARTUP_PROOF.json'), embeddedStartup.proof);
+    }
     const input = {
       libraryId: unit.libraryId,
       documentKind,
-      script: await component(unit.body),
-      header: await component(unit.header),
-      existingTriggerData: markup || undefined,
+      script: embeddedStartup ? embeddedStartup.text : script,
+      header,
+      existingTriggerData: embeddedStartup ? undefined : markup || undefined,
       dependencyLibraries: dependencies,
       galaxyDeclarations: [
         ...external,
@@ -232,6 +249,7 @@ try {
     // The map archive contains the source checkpoint for incremental edits.
     // Re-emission from the final packed GUI is checked independently below.
     if (
+      !embeddedStartup &&
       markup &&
       (map ||
         (guiRecoveryMode !== 'full-gui' &&

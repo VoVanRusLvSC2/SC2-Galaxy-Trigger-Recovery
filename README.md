@@ -2,11 +2,11 @@
 
 **Galaxy to GUI trigger recovery for StarCraft II.** Convert `MapScript.galaxy` into editable `Triggers` XML for the SC2 Editor. The tool works with `.SC2Map` maps and `.SC2Mod` mods and preserves existing trigger folders and Custom Script where possible.
 
-## Version 3.2.4
+## Version 3.2.5
 
 [Windows x64 releases](https://github.com/VoVanRusLvSC2/SC2-Galaxy-Trigger-Recovery/releases)
 
-**Open File** selects the map or mod. Large Galaxy and Triggers files open in pages, and **Gen Info** loads full evidence on request. **Export File** includes a ZIP option with `Triggers` XML and matching `TriggerStrings.txt` files.
+Recovery recognizes maps whose entire generated Galaxy is embedded in a single Editor Custom Script. The converter verifies the startup wrapper before reconstructing editable triggers. Large Galaxy and Triggers files open in pages. **Export File** includes a ZIP with `Triggers` XML and matching `TriggerStrings.txt` files.
 
 - **Installed-SC2** uses data from your StarCraft II installation and can recover missing map lobby attributes.
 - **Standalone** downloads a pinned metadata snapshot during setup and runs without StarCraft II. Its recovered output is marked for Editor review.

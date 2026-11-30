@@ -28,6 +28,7 @@ import { createNativeGuiSourceInterfaces } from '../src/conversion/dependency-do
 import { recoverLocalizedExternalGui } from '../src/conversion/implicit-gui-localization/localized-external-key-retention.mjs';
 import { parseOwnedTriggerDocument } from '../src/conversion/implicit-gui-localization/trigger-document-scope.mjs';
 import { recognizeGeneratedInitialization } from '../src/conversion/native-expression-identity/g2t-initialization-alternate-3.mjs';
+import { projectEmbeddedMapStartup } from '../src/cli/embedded-map-startup.mjs';
 
 const xml = `<?xml version="1.0"?>
 <TriggerData Version="2"><!-- authored bytes stay intact -->
@@ -341,6 +342,48 @@ assert.equal(orderedStartup.customInitializerBody, undefined);
 const reorderedStartup = recognizeStartup(`${imageArray}\n${selectGlobal}`);
 assert(reorderedStartup.customInitializerBody, 'The original read must happen before the fill');
 assert.equal(reorderedStartup.initialValues.size, 0);
+
+const wrappedBody = `include "TriggerLibs/NativeLib"
+void InitLibs() { libNtve_InitLib(); }
+void InitTriggers() {}
+void RunMap() { InitLibs(); InitTriggers(); }`;
+const wrappedScript = (body) => `include "TriggerLibs/natives"
+${body}
+void InitCustomScript() { RunMap(); }
+void InitMap() { InitCustomScript(); }`;
+const wrappedXml = (body) => `<TriggerData><Root><Item Type="CustomScript" Id="10203040"/></Root>
+<Element Type="CustomScript" Id="10203040"><ScriptCode><![CDATA[${body}]]></ScriptCode><InitFunc>RunMap</InitFunc></Element></TriggerData>`;
+const projection = (body, script = wrappedScript(body), xml = wrappedXml(body)) =>
+  projectEmbeddedMapStartup({ script, xml, parseGalaxy: parseGalaxySource, parseXml: xmlTree });
+const wrapped = projection(wrappedBody);
+assert(wrapped);
+assert.equal(wrapped.text, wrappedBody.replace('void RunMap()', 'void InitMap()'));
+assert.deepEqual(wrapped.proof.startupCalls, ['InitLibs', 'InitTriggers']);
+assert.equal(
+  projection(wrappedBody, wrappedScript(wrappedBody).replace('RunMap();', 'RunMap(); RunMap();')),
+  undefined,
+);
+assert.equal(
+  projection(
+    wrappedBody,
+    wrappedScript(wrappedBody),
+    wrappedXml(wrappedBody.replace('InitTriggers();', '')),
+  ),
+  undefined,
+);
+assert.equal(projection(wrappedBody, wrappedScript(wrappedBody), '<TriggerData>'), undefined);
+assert.equal(
+  projection(wrappedBody.replace('void InitTriggers() {}', 'void InitTriggers() { RunMap(); }')),
+  undefined,
+);
+assert.equal(
+  projection(
+    wrappedBody,
+    wrappedScript(wrappedBody),
+    wrappedXml(wrappedBody).replace('<Root>', '<Root>unknown'),
+  ),
+  undefined,
+);
 
 console.log(
   'Authored runtime passed: implicit/explicit scope, SubFunction ownership, colliding library IDs, complete reference inventory and surgical byte preservation.',

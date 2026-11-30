@@ -44,6 +44,7 @@ import {
   rebindAttributeGalaxy,
 } from '../conversion/observed-attribute-binding.mjs';
 import { authoredGuiInventory } from '../incremental/authored-gui-inventory.mjs';
+import { projectEmbeddedMapStartup } from './embedded-map-startup.mjs';
 import { openPinnedUserOracle } from '../verification/pinned-user-oracle.mjs';
 import { createUnverifiedPreviewMap } from './unverified-preview-map.mjs';
 import {
@@ -556,6 +557,41 @@ export async function convertMapJob(
 
     const ownHeader = (await optional(path.join(row.package, 'LibMap_h.galaxy'))) ?? '';
     const originalRoot = joined(script, ownHeader);
+    const wrappedEntry =
+      !ownHeader &&
+      /\bvoid\s+InitMap\s*\(\s*\)\s*\{\s*InitCustomScript\s*\(\s*\)\s*;\s*\}\s*$/u.test(script);
+    let archiveTriggerXml;
+    if (guiRecoveryMode === 'preserve-source' || wrappedEntry) {
+      const originalReader = await openMpqReader(await readFile(row.original), {
+        maxArchiveBytes: 1024 ** 3,
+        maxEntries: 100000,
+        maxEntryBytes: 256 * 1024 ** 2,
+      });
+      try {
+        const entry = originalReader.find('Triggers');
+        if (entry)
+          archiveTriggerXml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+            Buffer.from(await originalReader.read(entry.id)),
+          );
+      } finally {
+        originalReader.dispose();
+      }
+    }
+    const originalTriggerXml =
+      guiRecoveryMode === 'preserve-source' ? archiveTriggerXml : undefined;
+    const embeddedStartup = wrappedEntry
+      ? projectEmbeddedMapStartup({
+          script,
+          xml: archiveTriggerXml,
+          parseGalaxy: parseGalaxySource,
+          parseXml: xmlTree,
+        })
+      : undefined;
+    const recoveryScript = embeddedStartup?.text ?? script;
+    if (embeddedStartup) {
+      result.embeddedMapStartup = embeddedStartup.proof;
+      await save(path.join(job, 'EMBEDDED_MAP_STARTUP_PROOF.json'), embeddedStartup.proof);
+    }
 
     const localized = [];
 
@@ -790,13 +826,16 @@ export async function convertMapJob(
       path.join(job, 'OWNED_SCRIPT_INTEGER_PREDICATE_INPUT_PROOF.json'),
       ownedPredicateInputs.proof,
     );
-    const sourceStartupDependencies = createSourceMapStartupDependencies(originalRoot, {
-      preserveOwnedSources: guiRecoveryMode !== 'full-gui',
-      root: { fileName: 'MapScript.galaxy', text: script },
-      ownedSources: additionalScripts,
-      externalSources: declarations,
-      includeEvidence: prepared.includeEvidence,
-    });
+    const sourceStartupDependencies = createSourceMapStartupDependencies(
+      joined(recoveryScript, ownHeader),
+      {
+        preserveOwnedSources: guiRecoveryMode !== 'full-gui',
+        root: { fileName: 'MapScript.galaxy', text: recoveryScript },
+        ownedSources: additionalScripts,
+        externalSources: declarations,
+        includeEvidence: prepared.includeEvidence,
+      },
+    );
     await save(
       path.join(job, 'SOURCE_MAP_STARTUP_DEPENDENCY_PROOF.json'),
       sourceStartupDependencies.proof,
@@ -936,23 +975,6 @@ export async function convertMapJob(
 
     // Preserve authored GUI when available. Fresh generation is a separate branch,
     // not a fallback that may silently discard an unfamiliar existing structure.
-    let originalTriggerXml;
-    if (guiRecoveryMode === 'preserve-source') {
-      const originalReader = await openMpqReader(await readFile(row.original), {
-        maxArchiveBytes: 1024 ** 3,
-        maxEntries: 100000,
-        maxEntryBytes: 256 * 1024 ** 2,
-      });
-      try {
-        const entry = originalReader.find('Triggers');
-        if (entry)
-          originalTriggerXml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-            Buffer.from(await originalReader.read(entry.id)),
-          );
-      } finally {
-        originalReader.dispose();
-      }
-    }
     await save(path.join(job, 'SOURCE_GUI_INPUT.json'), {
       mode: guiRecoveryMode,
       archiveSha256: row.originalSha256,
@@ -1002,7 +1024,7 @@ export async function convertMapJob(
       );
     };
     let forward;
-    if (originalTriggerXml?.trim() && !authoredInventory.effectivelyEmpty) {
+    if (originalTriggerXml?.trim() && !authoredInventory.effectivelyEmpty && !embeddedStartup) {
       enter('COMPLETE_OR_PRESERVE_ORIGINAL_GUI');
       progress('Checking authored triggers against Galaxy', 36);
       originalDraftMarkup = originalTriggerXml;
@@ -1063,12 +1085,12 @@ export async function convertMapJob(
       enter('GENERATE_FRESH_TRIGGERS');
 
       const rootDocument = galaxyProgram.document(
-        { fileName: 'MapScript.galaxy', text: script },
+        { fileName: 'MapScript.galaxy', text: recoveryScript },
         { role: 'root' },
       );
       const snapshotInput = rootDocument.run('inlineSnapshotReferenceActions', (view) =>
         lowerRootSnapshotReferenceActions(
-          script,
+          recoveryScript,
           {
             header: ownHeader,
             sources: additionalScripts,
@@ -1093,7 +1115,7 @@ export async function convertMapJob(
       });
 
       const privateRootScope =
-        guiRecoveryMode === 'preserve-source'
+        guiRecoveryMode === 'preserve-source' && !embeddedStartup
           ? await readPrivateRootArchiveScope(
               { path: row.original, sha256: row.originalSha256 },
               script,
@@ -1281,7 +1303,7 @@ export async function convertMapJob(
 
       await save(path.join(job, 'DYNAMIC_FOR_LOWERING_PROOF.json'), loopInput.proof);
       const preservedSources = [
-        { fileName: 'primary.galaxy', text: script, sha256: sha(script) },
+        { fileName: 'primary.galaxy', text: recoveryScript, sha256: sha(recoveryScript) },
         ...(ownHeader
           ? [{ fileName: 'header.galaxy', text: ownHeader, sha256: sha(ownHeader) }]
           : []),
@@ -1312,7 +1334,7 @@ export async function convertMapJob(
       await save(path.join(job, 'READONLY_NULL_GUI_PROOF.json'), readonlyNullProof);
 
       const eventSdk = arrayValuesSdkRoot;
-      const startupProofSource = joined(sourceExpansion.text, ownHeader);
+      const startupProofSource = joined(embeddedStartup?.text ?? sourceExpansion.text, ownHeader);
       const startupEventCapability = await createTrustedNativeEventEffects(
         prepared,
         declarations,
