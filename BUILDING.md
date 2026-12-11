@@ -26,6 +26,7 @@ npm run verify:dependencies
 npm run verify:language -- --with-runtime
 npm run verify:attribute-source
 npm run verify:authored
+npm run verify:catalog-field-path
 npm run verify:string-append
 npm run verify:cli
 npm run verify:preparation

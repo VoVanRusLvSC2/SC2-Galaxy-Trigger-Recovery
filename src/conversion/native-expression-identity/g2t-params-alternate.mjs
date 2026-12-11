@@ -257,6 +257,7 @@ export function coerceStringDomainType(data, expected) {
     'filepath',
     'modelanim',
     'catalogentry',
+    'catalogfieldpath',
     'color',
     'actormsg',
     'convline',

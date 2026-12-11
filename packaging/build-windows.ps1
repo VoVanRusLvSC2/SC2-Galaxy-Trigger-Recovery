@@ -18,6 +18,7 @@ try {
   Invoke-Checked npm.cmd @('run', 'verify:preview')
   Invoke-Checked node @('scripts/check-mod-recovery.mjs')
   Invoke-Checked node @('scripts/check-public-pack.mjs')
+  Invoke-Checked npm.cmd @('run', 'verify:catalog-field-path')
   foreach ($check in @('verify:recovered', 'verify:retained', 'verify:bindings', 'verify:helpers', 'verify:source', 'verify:dependencies', 'verify:authored', 'verify:attribute-source', 'verify:attribute-use', 'verify:condition-helper-evidence', 'verify:cli', 'verify:preparation')) {
     Invoke-Checked npm.cmd @('run', $check)
   }

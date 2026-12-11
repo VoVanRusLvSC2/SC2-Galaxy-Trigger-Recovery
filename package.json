@@ -13,6 +13,7 @@
     "verify:public-core": "node scripts/check-public-core.mjs",
     "verify:public-pack": "node scripts/check-public-pack.mjs",
     "verify:gui-call-variadic": "node scripts/check-gui-call-variadic.mjs",
+    "verify:catalog-field-path": "node scripts/check-catalog-field-path.mjs",
     "verify:condition-helper-evidence": "node scripts/check-condition-helper-evidence.mjs",
     "format": "prettier --write \"src/**/*.{mjs,js}\" \"scripts/*.mjs\" \"gui/*.ts\" \"gui/*.html\" \"gui/*.css\" \"gui/tsconfig.json\" trigger-recovery.mjs package.json .prettierrc.json",
     "format:check": "prettier --check \"src/**/*.{mjs,js}\" \"scripts/*.mjs\" \"gui/*.ts\" \"gui/*.html\" \"gui/*.css\" \"gui/tsconfig.json\" trigger-recovery.mjs package.json .prettierrc.json",
@@ -66,5 +67,5 @@
   "engines": {
     "node": ">=24 <25"
   },
-  "version": "3.2.5"
+  "version": "3.2.6"
 }
